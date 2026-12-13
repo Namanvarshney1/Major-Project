@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { isRealDbConnected, getDb } from '../db/mongodb.js';
 import { config } from '../config.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
 
 const router = Router();
 
-router.get(['/health', '/api/v1/health'], async (req, res) => {
+router.get(['/health', '/api/v1/health'], asyncHandler(async (req, res) => {
   const isReal = isRealDbConnected();
   let pythonStatus = 'unknown';
 
@@ -28,9 +29,9 @@ router.get(['/health', '/api/v1/health'], async (req, res) => {
     groq_configured: Boolean(config.groqApiKey),
     model: config.groqModel,
   });
-});
+}));
 
-router.get(['/health/db', '/api/v1/health/db'], async (req, res) => {
+router.get(['/health/db', '/api/v1/health/db'], asyncHandler(async (req, res) => {
   const isReal = isRealDbConnected();
   let pingResult = null;
   let success = false;
@@ -45,7 +46,9 @@ router.get(['/health/db', '/api/v1/health/db'], async (req, res) => {
       pingResult = { ok: 1, mock: true };
     }
   } catch (err) {
-    pingResult = { error: err.message };
+    pingResult = {
+      error: config.environment === 'production' ? 'Database health check failed.' : err.message,
+    };
   }
 
   res.json({
@@ -54,7 +57,7 @@ router.get(['/health/db', '/api/v1/health/db'], async (req, res) => {
     ping_result: pingResult,
     is_mock: !isReal,
   });
-});
+}));
 
 export default router;
 

@@ -1,8 +1,9 @@
 import { app } from './app.js';
-import { config } from './config.js';
+import { config, validateProductionConfig } from './config.js';
 import { connectToDatabase, closeDatabaseConnection } from './db/mongodb.js';
 
 export async function startServer() {
+  validateProductionConfig(config);
   await connectToDatabase();
   const server = app.listen(config.port, () => {
     console.log(`========================================================`);

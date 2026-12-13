@@ -1,5 +1,11 @@
 const API_BASE_URL = '/api/v1';
 class ApiClient {
+    constructor() {
+        this.unauthorizedHandler = null;
+    }
+    setUnauthorizedHandler(handler) {
+        this.unauthorizedHandler = typeof handler === 'function' ? handler : null;
+    }
     getToken() {
         return localStorage.getItem('preppulse_token');
     }
@@ -21,13 +27,32 @@ class ApiClient {
             try {
                 const errorData = await response.json();
                 if (errorData.detail) {
-                    errorMessage = typeof errorData.detail === 'string' ? errorData.detail : JSON.stringify(errorData.detail);
+                    if (typeof errorData.detail === 'string') {
+                        errorMessage = errorData.detail;
+                    }
+                    else if (Array.isArray(errorData.detail)) {
+                        errorMessage = errorData.detail
+                            .map((item) => item?.message || item?.msg || JSON.stringify(item))
+                            .join(' ');
+                    }
+                    else {
+                        errorMessage = JSON.stringify(errorData.detail);
+                    }
                 }
             }
             catch {
                 // Fallback to status text
             }
-            throw new Error(errorMessage);
+            const isAuthCredentialRoute = endpoint === '/auth/login' || endpoint === '/auth/register';
+            if (response.status === 401 && !isAuthCredentialRoute && this.unauthorizedHandler) {
+                this.unauthorizedHandler();
+            }
+            const err = new Error(errorMessage);
+            err.status = response.status;
+            throw err;
+        }
+        if (response.status === 204) {
+            return null;
         }
         return response.json();
     }
@@ -41,13 +66,17 @@ class ApiClient {
             method: 'POST',
             body: JSON.stringify(data),
         }),
+        logout: () => this.request('/auth/logout', {
+            method: 'POST',
+        }),
         getProfile: () => this.request('/auth/me'),
         updateProfile: (data) => this.request('/auth/me', {
             method: 'PUT',
             body: JSON.stringify(data),
         }),
-        deleteAccount: () => this.request('/auth/me', {
+        deleteAccount: (data) => this.request('/auth/me', {
             method: 'DELETE',
+            body: data ? JSON.stringify(data) : undefined,
         }),
     };
     // Interview Endpoints

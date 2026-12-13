@@ -4,6 +4,7 @@ import { ObjectId } from 'mongodb';
 import { getCollection } from '../db/mongodb.js';
 import { requireAuth } from '../middleware/auth.js';
 import { aiServiceClient } from '../services/aiService.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
 
 const router = Router();
 
@@ -27,7 +28,7 @@ function normalizeRound(round, type) {
   return 'technical';
 }
 
-router.post('/', requireAuth, async (req, res) => {
+router.post('/', requireAuth, asyncHandler(async (req, res) => {
   const parseRes = interviewCreateSchema.safeParse(req.body);
   if (!parseRes.success) {
     return res.status(422).json({ detail: parseRes.error.errors });
@@ -99,9 +100,9 @@ router.post('/', requireAuth, async (req, res) => {
   interviewDoc.current_question = savedQuestions[0] || null;
 
   res.status(201).json(interviewDoc);
-});
+}));
 
-router.get('/active', requireAuth, async (req, res) => {
+router.get('/active', requireAuth, asyncHandler(async (req, res) => {
   const interviewsColl = getCollection('interviews');
   const session = await interviewsColl.findOne({
     user_id: req.user.id,
@@ -159,18 +160,16 @@ router.get('/active', requireAuth, async (req, res) => {
     current_question: currentQ,
     questions: formattedQuestions,
   });
-});
+}));
 
-router.get('/:interview_id', requireAuth, async (req, res) => {
+router.get('/:interview_id', requireAuth, asyncHandler(async (req, res) => {
   const interview_id = String(req.params.interview_id);
+  if (!ObjectId.isValid(interview_id)) {
+    return res.status(400).json({ detail: 'Invalid interview identifier.' });
+  }
   const interviewsColl = getCollection('interviews');
 
-  let query = { _id: interview_id };
-  try {
-    query = { _id: new ObjectId(interview_id) };
-  } catch {}
-
-  const interview = await interviewsColl.findOne(query);
+  const interview = await interviewsColl.findOne({ _id: new ObjectId(interview_id) });
   if (!interview) {
     return res.status(404).json({ detail: 'Interview session not found.' });
   }
@@ -224,18 +223,18 @@ router.get('/:interview_id', requireAuth, async (req, res) => {
     current_question: currentQ,
     questions: formattedQuestions,
   });
-});
+}));
 
-router.post('/:interview_id/questions/:question_id/save', requireAuth, async (req, res) => {
+router.post('/:interview_id/questions/:question_id/save', requireAuth, asyncHandler(async (req, res) => {
   const interview_id = String(req.params.interview_id);
   const question_id = String(req.params.question_id);
+  if (!ObjectId.isValid(interview_id) || !ObjectId.isValid(question_id)) {
+    return res.status(400).json({ detail: 'Invalid interview or question identifier.' });
+  }
   const { answer_text, time_spent_seconds } = req.body;
 
   const interviewsColl = getCollection('interviews');
-  let interviewQuery = { _id: interview_id };
-  try {
-    interviewQuery = { _id: new ObjectId(interview_id) };
-  } catch {}
+  const interviewQuery = { _id: new ObjectId(interview_id) };
 
   const interview = await interviewsColl.findOne(interviewQuery);
   if (!interview) {
@@ -246,11 +245,7 @@ router.post('/:interview_id/questions/:question_id/save', requireAuth, async (re
   }
 
   const questionsColl = getCollection('questions');
-  let qQuery = { _id: question_id };
-  try {
-    qQuery = { _id: new ObjectId(question_id) };
-  } catch {}
-  const question = await questionsColl.findOne(qQuery);
+  const question = await questionsColl.findOne({ _id: new ObjectId(question_id) });
   if (!question || question.interview_id !== interview_id) {
     return res.status(404).json({ detail: 'Question not found' });
   }
@@ -285,15 +280,15 @@ router.post('/:interview_id/questions/:question_id/save', requireAuth, async (re
     interview_id,
     order,
   });
-});
+}));
 
-router.post('/:interview_id/skip', requireAuth, async (req, res) => {
+router.post('/:interview_id/skip', requireAuth, asyncHandler(async (req, res) => {
   const interview_id = String(req.params.interview_id);
+  if (!ObjectId.isValid(interview_id)) {
+    return res.status(400).json({ detail: 'Invalid interview identifier.' });
+  }
   const interviewsColl = getCollection('interviews');
-  let interviewQuery = { _id: interview_id };
-  try {
-    interviewQuery = { _id: new ObjectId(interview_id) };
-  } catch {}
+  const interviewQuery = { _id: new ObjectId(interview_id) };
 
   const interview = await interviewsColl.findOne(interviewQuery);
   if (!interview) {
@@ -312,15 +307,15 @@ router.post('/:interview_id/skip', requireAuth, async (req, res) => {
   interview.id = interview._id.toString();
 
   res.json(interview);
-});
+}));
 
-router.post('/:interview_id/end', requireAuth, async (req, res) => {
+router.post('/:interview_id/end', requireAuth, asyncHandler(async (req, res) => {
   const interview_id = String(req.params.interview_id);
+  if (!ObjectId.isValid(interview_id)) {
+    return res.status(400).json({ detail: 'Invalid interview identifier.' });
+  }
   const interviewsColl = getCollection('interviews');
-  let interviewQuery = { _id: interview_id };
-  try {
-    interviewQuery = { _id: new ObjectId(interview_id) };
-  } catch {}
+  const interviewQuery = { _id: new ObjectId(interview_id) };
 
   const interview = await interviewsColl.findOne(interviewQuery);
   if (!interview) {
@@ -340,7 +335,7 @@ router.post('/:interview_id/end', requireAuth, async (req, res) => {
   interview.id = interview._id.toString();
 
   res.json(interview);
-});
+}));
 
 export default router;
 

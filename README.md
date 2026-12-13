@@ -30,29 +30,27 @@ The user interface of PrepPulse is an intentional recreation of the **Google Sti
 - **Architectural 1px Borders**: Muted, structural boundary dividers (`#c6c7c0`, `#e4e3da`) without fuzzy drop-shadows.
 - **Pulse Lime Accents**: High-contrast, vibrant lime accents (`#c6f26a` / `#4b6700`) for high-velocity cognitive indicators.
 - **Editorial Typography**: Pairing **Manrope** headlines, **Geist** body text, and **JetBrains Mono** tabular code metrics.
-- **Pure React Native Implementation**: Built with zero iframes and zero raw HTML embedding. Every element is a native, typed TypeScript React component styled with Tailwind CSS v4.
+- **Pure React Implementation**: Built with zero iframes and zero raw HTML embedding using JavaScript/JSX React components styled with Tailwind CSS v4.
 
 ---
 
 ## System Architecture
 
 ```
-React + TypeScript + Tailwind CSS (Vite SPA)
+React + JavaScript/JSX + Tailwind CSS (Vite SPA, Port 5173)
                     │
-                    ▼  (REST API with PyJWT Bearer Tokens)
-         FastAPI Application Server
-  ┌─────────────────┴─────────────────┐
-  │                                   │
-  ▼                                   ▼
-Argon2id Auth & Security      LangGraph State Machine (10 Nodes)
-  │                                   │
-  ▼                                   ▼
-MongoDB Atlas / Local / MongoMock    Groq API (Llama-3.3-70B-Versatile)
-  - users                             - Structured Output Validation (Pydantic)
-  - interviews                        - Minimal Context Token Efficiency
-  - questions                         - Calibrated Offline Fallback Engine
-  - answers & evaluations
-  - achievements & practice_activity
+                    ▼  (REST API with HS256 JWT Bearer Tokens, Port 8000)
+      Node.js + Express Primary API Backend
+  ┌─────────────────┴──────────────────────────┐
+  │                                            │
+  ▼                                            ▼ (Internal REST + X-Internal-Secret, Port 8001)
+Argon2id Auth, Zod, Rate Limit        Python FastAPI AI Microservice
+  │                                   (10-Node LangGraph + Groq Llama)
+  ▼                                            │
+MongoDB Atlas / Local / MockDb ◄───────────────┘
+  - users, revoked_tokens
+  - interviews, questions, answers
+  - evaluations, achievements, practice_activity
 ```
 
 ---
@@ -77,8 +75,7 @@ The interview cycle is orchestrated server-side by a stateful `StateGraph`:
 ## Verified Technology Stack & Dependency Versions
 
 ### Frontend
-- **React**: `19.3.1`
-- **TypeScript**: `6.0.3`
+- **React**: `19.3.1` (JavaScript / JSX)
 - **Vite**: `8.3.4`
 - **Tailwind CSS**: `4.3.3` (via `@tailwindcss/vite`)
 - **React Router**: `7.18.4`
@@ -88,18 +85,15 @@ The interview cycle is orchestrated server-side by a stateful `StateGraph`:
 - **Vitest**: `5.0.5`
 - **Testing Library**: `16.3.3`
 
-### Backend
-- **Python**: `3.12.13`
-- **FastAPI**: `0.135.3`
-- **Pydantic**: `2.13.1`
-- **Motor (Async PyMongo)**: `3.7.2`
-- **Argon2-cffi**: `25.1.0`
-- **PyJWT**: `2.12.1`
-- **LangChain**: `1.2.14`
-- **LangGraph**: `1.1.3`
-- **LangChain-Groq**: `1.1.3`
-- **Pytest**: `9.1.1`
-- **MongoMock-Motor**: `0.0.37` (automatic local in-memory fallback)
+### Primary Backend (`backend-node/`, Port `8000`)
+- **Node.js + Express**: `4.21.2` (JavaScript ES Modules)
+- **MongoDB Driver**: `6.13.0`
+- **Argon2**: `0.41.1`
+- **JSON Web Token**: `9.0.2`
+- **Zod**: `3.24.2`
+
+### AI Microservice (`backend/`, Port `8001`)
+- **Python**: `3.12` (FastAPI `0.135.3`, Pydantic `2.13.1`, Motor `3.7.2`, LangChain `1.2.14`, LangGraph `1.1.3`, LangChain-Groq `1.1.3`)
 
 ---
 
@@ -142,21 +136,30 @@ cp ..\.env.example .env
 ```
 *(PrepPulse runs out of the box with zero required external paid credentials; MongoMock and calibrated offline evaluation engines engage automatically if MongoDB or Groq keys are absent).*
 
-### 3. Launch Backend
+### 3. Launch Python AI Microservice (Port 8001)
 
 ```powershell
-python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+cd backend
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
 ```
-Interactive API Swagger Docs: **http://127.0.0.1:8000/docs**
+Interactive AI Service Docs: **http://127.0.0.1:8001/docs**
 
-### 4. Launch Frontend
+### 4. Launch Node.js Primary Backend (Port 8000)
+
+```powershell
+cd ..\backend-node
+npm install
+npm start
+```
+
+### 5. Launch Frontend
 
 ```powershell
 cd ..\frontend
 npm install
 npm run dev
 ```
-Web Application: **http://localhost:5173**
+Web Application: **http://localhost:5173** (proxies `/api` to `http://127.0.0.1:8000`).
 
 ---
 

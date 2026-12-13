@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { getCollection } from '../db/mongodb.js';
 import { requireAuth } from '../middleware/auth.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
 
 const router = Router();
 
-router.get('/dna', requireAuth, async (req, res) => {
+router.get('/dna', requireAuth, asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const evaluationsColl = getCollection('evaluations');
   const evals = await evaluationsColl.find({ user_id: userId }).toArray();
@@ -80,9 +81,9 @@ router.get('/dna', requireAuth, async (req, res) => {
       'Reinforce backpressure enforcement in unbounded reactive pipelines.',
     ],
   });
-});
+}));
 
-router.get('/skill-tree', requireAuth, async (req, res) => {
+router.get('/skill-tree', requireAuth, asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const evaluationsColl = getCollection('evaluations');
   const evals = await evaluationsColl.find({ user_id: userId }).toArray();
@@ -172,7 +173,7 @@ router.get('/skill-tree', requireAuth, async (req, res) => {
     overall_progress: overallProgress,
     nodes,
   });
-});
+}));
 
 export default router;
 

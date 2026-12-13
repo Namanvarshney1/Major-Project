@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import { config } from './config.js';
+import { AppError } from './utils/asyncHandler.js';
 
 // Route imports
 import authRouter from './routes/auth.js';
@@ -15,17 +16,29 @@ import healthRouter from './routes/health.js';
 
 export const app = express();
 
-// CORS configuration
+function isOriginAllowed(origin) {
+  if (!origin) return true;
+  if (config.corsOrigins.includes(origin)) return true;
+  if (config.environment !== 'production') {
+    if (origin.startsWith('http://localhost:') || origin === 'http://localhost' ||
+        origin.startsWith('http://127.0.0.1:') || origin === 'http://127.0.0.1') {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Strict CORS configuration
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin || config.corsOrigins.includes(origin) || origin.startsWith('http://localhost') || origin.startsWith('http://127.0.0.1')) {
+    if (isOriginAllowed(origin)) {
       callback(null, true);
     } else {
-      callback(null, true); // Permissive in development
+      callback(new AppError(403, 'Origin not allowed by CORS policy.'));
     }
   },
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Internal-Secret'],
 }));
 
@@ -53,13 +66,39 @@ app.use((req, res) => {
   res.status(404).json({ detail: `Route '${req.method} ${req.path}' not found.` });
 });
 
-// Centralized error handling middleware
-app.use((err, req, res, next) => {
-  const status = err.status || err.statusCode || 500;
-  const message = err.message || 'Internal Server Error';
-  console.error(`[Server Error] ${req.method} ${req.path}:`, err);
+// Centralized error handling middleware (sanitized for production)
+export function centralErrorHandler(err, req, res, next) {
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  let status = err?.status || err?.statusCode || 500;
+  let message = err?.message || 'Internal Server Error';
+
+  if (err?.type === 'entity.parse.failed') {
+    status = 400;
+    message = 'Invalid JSON request payload.';
+  } else if (err?.code === 11000) {
+    status = 409;
+    message = 'A record with these unique details already exists.';
+  } else if (err?.name === 'BSONError' || err?.name === 'BSONTypeError') {
+    status = 400;
+    message = 'Invalid resource identifier.';
+  }
+
+  if (status >= 500) {
+    console.error(`[Server Error] ${req.method} ${req.path}:`, err?.message || 'Unexpected error');
+    return res.status(status).json({
+      detail: config.environment === 'production'
+        ? 'An internal server error occurred. Please try again later.'
+        : 'Internal server error.',
+    });
+  }
+
   res.status(status).json({ detail: message });
-});
+}
+
+app.use(centralErrorHandler);
 
 export default app;
 

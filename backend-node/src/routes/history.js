@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { getCollection } from '../db/mongodb.js';
 import { requireAuth } from '../middleware/auth.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
 
 const router = Router();
 
-router.get('/', requireAuth, async (req, res) => {
+router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const status = req.query.status;
   const difficulty = req.query.difficulty;
@@ -42,7 +43,7 @@ router.get('/', requireAuth, async (req, res) => {
     limit,
     skip,
   });
-});
+}));
 
 export default router;
 

@@ -7,17 +7,75 @@ let db = null;
 let isConnected = false;
 let isMock = false;
 
+function getNestedValue(obj, path) {
+  if (!obj || typeof obj !== 'object') return undefined;
+  if (Object.prototype.hasOwnProperty.call(obj, path)) return obj[path];
+  const parts = path.split('.');
+  let curr = obj;
+  for (const part of parts) {
+    if (curr === null || curr === undefined || typeof curr !== 'object') return undefined;
+    curr = curr[part];
+  }
+  return curr;
+}
+
+function setNestedValue(obj, path, value) {
+  const parts = path.split('.');
+  let curr = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const part = parts[i];
+    if (!curr[part] || typeof curr[part] !== 'object' || Array.isArray(curr[part])) {
+      curr[part] = {};
+    } else {
+      curr[part] = { ...curr[part] };
+    }
+    curr = curr[part];
+  }
+  curr[parts[parts.length - 1]] = value;
+}
+
+function cloneDoc(doc) {
+  if (doc === null || typeof doc !== 'object') return doc;
+  if (doc instanceof ObjectId) return new ObjectId(doc.toHexString());
+  if (doc instanceof Date) return new Date(doc.getTime());
+  if (Array.isArray(doc)) return doc.map(cloneDoc);
+  const copy = {};
+  for (const [k, v] of Object.entries(doc)) {
+    copy[k] = cloneDoc(v);
+  }
+  return copy;
+}
+
 // High-fidelity in-memory fallback store if MongoDB is offline and allowMockDb is enabled
 class MockCollection {
   constructor(name) {
     this.name = name;
     this.docs = new Map();
+    this.uniqueIndexes = [];
+  }
+
+  _checkUniqueConstraints(candidateDoc, ignoreId = null) {
+    for (const fields of this.uniqueIndexes) {
+      for (const [id, existing] of this.docs.entries()) {
+        if (ignoreId && id === ignoreId) continue;
+        const allMatch = fields.every((f) => {
+          const v1 = getNestedValue(candidateDoc, f);
+          const v2 = getNestedValue(existing, f);
+          return v1 !== undefined && v1 === v2;
+        });
+        if (allMatch) {
+          const err = new Error(`E11000 duplicate key error collection: ${this.name} index: ${fields.join('_')}`);
+          err.code = 11000;
+          throw err;
+        }
+      }
+    }
   }
 
   async findOne(query) {
     for (const doc of this.docs.values()) {
       if (this.matches(doc, query)) {
-        return { ...doc };
+        return cloneDoc(doc);
       }
     }
     return null;
@@ -32,8 +90,8 @@ class MockCollection {
       sort: (sortSpec) => {
         const [field, dir] = Object.entries(sortSpec)[0] || ['created_at', -1];
         items.sort((a, b) => {
-          const valA = a[field];
-          const valB = b[field];
+          const valA = getNestedValue(a, field);
+          const valB = getNestedValue(b, field);
           if (valA < valB) return dir === 1 ? -1 : 1;
           if (valA > valB) return dir === 1 ? 1 : -1;
           return 0;
@@ -49,7 +107,7 @@ class MockCollection {
         return cursor;
       },
       toArray: async () => {
-        return items.slice(skipCount, skipCount + limitCount).map(d => ({ ...d }));
+        return items.slice(skipCount, skipCount + limitCount).map(d => cloneDoc(d));
       }
     };
 
@@ -58,7 +116,8 @@ class MockCollection {
 
   async insertOne(doc) {
     const id = doc._id || new ObjectId();
-    const toInsert = { ...doc, _id: id };
+    const toInsert = { ...cloneDoc(doc), _id: id };
+    this._checkUniqueConstraints(toInsert);
     this.docs.set(id.toString(), toInsert);
     return { insertedId: id };
   }
@@ -78,23 +137,48 @@ class MockCollection {
     if (!targetDoc) {
       if (options.upsert) {
         const newDoc = { _id: filter._id || new ObjectId() };
-        if (update.$set) Object.assign(newDoc, update.$set);
-        if (update.$setOnInsert) Object.assign(newDoc, update.$setOnInsert);
+        for (const [k, v] of Object.entries(filter)) {
+          if (k !== '_id' && (typeof v !== 'object' || v === null || v instanceof Date || v instanceof ObjectId)) {
+            setNestedValue(newDoc, k, v);
+          }
+        }
+        if (update.$set) {
+          for (const [k, v] of Object.entries(update.$set)) {
+            setNestedValue(newDoc, k, v);
+          }
+        }
+        if (update.$setOnInsert) {
+          for (const [k, v] of Object.entries(update.$setOnInsert)) {
+            setNestedValue(newDoc, k, v);
+          }
+        }
+        if (update.$inc) {
+          for (const [k, v] of Object.entries(update.$inc)) {
+            const current = getNestedValue(newDoc, k) || 0;
+            setNestedValue(newDoc, k, current + v);
+          }
+        }
+        this._checkUniqueConstraints(newDoc);
         this.docs.set(newDoc._id.toString(), newDoc);
         return { upsertedId: newDoc._id, modifiedCount: 1 };
       }
       return { modifiedCount: 0 };
     }
 
-    const updated = { ...targetDoc };
+    const updated = cloneDoc(targetDoc);
+    updated._id = targetDoc._id;
     if (update.$set) {
-      Object.assign(updated, update.$set);
+      for (const [k, v] of Object.entries(update.$set)) {
+        setNestedValue(updated, k, v);
+      }
     }
     if (update.$inc) {
       for (const [k, v] of Object.entries(update.$inc)) {
-        updated[k] = (updated[k] || 0) + v;
+        const current = getNestedValue(updated, k) || 0;
+        setNestedValue(updated, k, current + v);
       }
     }
+    this._checkUniqueConstraints(updated, targetId);
     this.docs.set(targetId, updated);
     return { modifiedCount: 1 };
   }
@@ -109,6 +193,17 @@ class MockCollection {
     return { deletedCount: 0 };
   }
 
+  async deleteMany(filter = {}) {
+    let deletedCount = 0;
+    for (const [id, doc] of Array.from(this.docs.entries())) {
+      if (this.matches(doc, filter)) {
+        this.docs.delete(id);
+        deletedCount++;
+      }
+    }
+    return { deletedCount };
+  }
+
   async countDocuments(query = {}) {
     let count = 0;
     for (const doc of this.docs.values()) {
@@ -117,7 +212,16 @@ class MockCollection {
     return count;
   }
 
-  async createIndex() {
+  async createIndex(keys, options = {}) {
+    if (options && options.unique && keys && typeof keys === 'object') {
+      const fields = Object.keys(keys);
+      const exists = this.uniqueIndexes.some(
+        (idx) => idx.length === fields.length && idx.every((f, i) => f === fields[i])
+      );
+      if (!exists && fields.length > 0) {
+        this.uniqueIndexes.push(fields);
+      }
+    }
     return 'mock_index';
   }
 
@@ -128,9 +232,15 @@ class MockCollection {
         const docId = doc._id ? doc._id.toString() : '';
         const queryId = val instanceof ObjectId ? val.toString() : String(val);
         if (docId !== queryId) return false;
-      } else if (typeof val === 'object' && val !== null && '$ne' in val) {
-        if (doc[key] === val.$ne) return false;
-      } else if (doc[key] !== val) {
+      } else if (typeof val === 'object' && val !== null && !(val instanceof Date) && !(val instanceof ObjectId)) {
+        const docVal = getNestedValue(doc, key);
+        if ('$ne' in val && docVal === val.$ne) return false;
+        if ('$exists' in val) {
+          const exists = docVal !== undefined;
+          if (Boolean(val.$exists) !== exists) return false;
+        }
+        if ('$in' in val && Array.isArray(val.$in) && !val.$in.includes(docVal)) return false;
+      } else if (getNestedValue(doc, key) !== val) {
         return false;
       }
     }
@@ -159,6 +269,7 @@ export async function connectToDatabase(forceMock = false) {
     isMock = true;
     isConnected = true;
     db = mockDbInstance;
+    await createDbIndexes();
     await seedDefaultAccounts();
     return db;
   }
@@ -180,11 +291,12 @@ export async function connectToDatabase(forceMock = false) {
     return db;
   } catch (err) {
     console.warn(`[MongoDB] Live connection failed: ${err.message}.`);
-    if (config.allowMockDb || config.environment !== 'production') {
+    if (config.environment !== 'production' && config.allowMockDb) {
       console.warn('[MongoDB] Falling back to in-memory mock database store (ALLOW_MOCK_DB=true).');
       isMock = true;
       isConnected = true;
       db = mockDbInstance;
+      await createDbIndexes();
       await seedDefaultAccounts();
       return db;
     }
@@ -194,7 +306,7 @@ export async function connectToDatabase(forceMock = false) {
 
 export function getDb() {
   if (!db) {
-    if (config.allowMockDb) {
+    if (config.environment !== 'production' && config.allowMockDb) {
       isMock = true;
       isConnected = true;
       db = mockDbInstance;
@@ -205,6 +317,10 @@ export function getDb() {
   return db;
 }
 
+export function getMongoClient() {
+  return client;
+}
+
 export function getCollection(name) {
   return getDb().collection(name);
 }
@@ -213,6 +329,8 @@ export async function createDbIndexes() {
   if (!db) return;
   try {
     await db.collection('users').createIndex({ email: 1 }, { unique: true });
+    await db.collection('revoked_tokens').createIndex({ jti: 1 }, { unique: true });
+    await db.collection('revoked_tokens').createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 });
     await db.collection('interviews').createIndex({ user_id: 1, status: 1 });
     await db.collection('interviews').createIndex({ created_at: -1 });
     await db.collection('questions').createIndex({ interview_id: 1, order: 1 });
@@ -226,32 +344,54 @@ export async function createDbIndexes() {
 }
 
 export async function seedDefaultAccounts() {
-  if (!db) return;
+  if (!db || config.environment === 'production') return;
   const usersColl = db.collection('users');
-  const demoEmail = 'arjun.patel@example.com';
-  const existing = await usersColl.findOne({ email: demoEmail });
-  if (!existing) {
-    const pwdHash = await hashPassword('ValidPassword123!');
-    const now = new Date();
-    await usersColl.insertOne({
+  const now = new Date();
+
+  const demoAccounts = [
+    {
       name: 'Arjun Patel',
-      email: demoEmail,
-      password_hash: pwdHash,
+      email: 'arjun.patel@example.com',
+      password: 'ValidPassword123!',
       profile: {
         target_role: 'Senior Backend Engineer (Java & Distributed Systems)',
-        target_level: 'L5/Senior IC',
+        target_level: 'Senior',
         experience_years: 4,
         primary_language: 'Java',
       },
-      preferences: {
-        theme: 'light',
-        timed_mode_default: true,
-        sound_enabled: true,
+    },
+    {
+      name: 'PrepPulse Administrator',
+      email: 'admin@preppulse.ai',
+      password: 'AdminPassword123!',
+      profile: {
+        target_role: 'Platform Administrator / Evaluator',
+        target_level: 'Staff',
+        experience_years: 8,
+        primary_language: 'JavaScript',
       },
-      created_at: now,
-      updated_at: now,
-    });
-    console.log('[MongoDB] Seeded default test account: arjun.patel@example.com');
+    },
+  ];
+
+  for (const account of demoAccounts) {
+    const existing = await usersColl.findOne({ email: account.email });
+    if (!existing) {
+      const pwdHash = await hashPassword(account.password);
+      await usersColl.insertOne({
+        name: account.name,
+        email: account.email,
+        password_hash: pwdHash,
+        profile: account.profile,
+        preferences: {
+          theme: 'light',
+          timed_mode_default: true,
+          sound_enabled: true,
+        },
+        created_at: now,
+        updated_at: now,
+      });
+      console.log(`[MongoDB] Seeded default demo account: ${account.email}`);
+    }
   }
 }
 
