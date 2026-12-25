@@ -87,6 +87,7 @@ const USER_OWNED_COLLECTIONS = [
   'answers',
   'evaluations',
   'achievements',
+  'xp_transactions',
   'practice_activity',
 ];
 

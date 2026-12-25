@@ -12,6 +12,12 @@ import {
   markInterviewExpiredIfNeeded,
   withKeyLock,
 } from '../utils/interviewHelpers.js';
+import {
+  awardXp,
+  recordQualifyingPracticeDay,
+  evaluateAndUnlockAchievements,
+  toUtcDateKey,
+} from '../services/gamificationService.js';
 
 const router = Router();
 
@@ -280,12 +286,15 @@ router.post('/interviews/:interview_id/questions/:question_id/answer', requireAu
       clarity: clarScore,
       overall_score: overallScore,
       is_relevant: typeof evalResult.is_relevant === 'boolean' ? evalResult.is_relevant : overallScore > 0,
+      correct_concepts: Array.isArray(evalResult.correct_concepts) ? evalResult.correct_concepts : [],
+      incorrect_statements: Array.isArray(evalResult.incorrect_statements) ? evalResult.incorrect_statements : [],
       strengths: Array.isArray(evalResult.strengths) ? evalResult.strengths : [],
       missing_concepts: Array.isArray(evalResult.missing_concepts) ? evalResult.missing_concepts : [],
       feedback: evalResult.feedback || '',
       model_answer: evalResult.model_answer || '',
       improvement_suggestion: evalResult.improvement_suggestion || '',
       evidence: Array.isArray(evalResult.evidence) ? evalResult.evidence : [],
+      recommended_topics: Array.isArray(evalResult.recommended_topics) ? evalResult.recommended_topics : [],
       evaluation_status: 'completed',
       evaluation_source: evalResult.evaluation_source || 'offline_fallback',
       is_fallback: Boolean(evalResult.is_fallback),
@@ -309,23 +318,29 @@ router.post('/interviews/:interview_id/questions/:question_id/answer', requireAu
       { $set: { status: 'evaluated', evaluated_at: now, updated_at: now } }
     );
 
-    // Award XP and log activity only for newly created evaluations
-    if (!existingEval) {
+    // Award XP and log qualifying practice only for newly created genuine (non-fallback) evaluations
+    if (!existingEval && !evalRecord.is_fallback) {
       const xp = Math.round(overallScore * 1.5);
-      const achievementsColl = getCollection('achievements');
-      await achievementsColl.updateOne(
-        { user_id: req.user.id, type: 'total_xp' },
-        { $inc: { value: xp }, $setOnInsert: { created_at: now } },
-        { upsert: true }
-      );
+      const xpRes = await awardXp({
+        userId: req.user.id,
+        sourceActivity: `question_eval:${interview_id}:${question_id}`,
+        rewardType: 'answer_evaluation',
+        amount: xp,
+        idempotencyKey: `eval:${req.user.id}:${interview_id}:${question_id}`,
+        metadata: { interview_id, question_id, score: overallScore },
+        now,
+      });
 
-      const activityColl = getCollection('practice_activity');
-      const dateStr = now.toISOString().split('T')[0];
-      await activityColl.updateOne(
-        { user_id: req.user.id, date: dateStr },
-        { $inc: { questions_completed: 1, xp_awarded: xp }, $setOnInsert: { created_at: now } },
-        { upsert: true }
-      );
+      await recordQualifyingPracticeDay({
+        userId: req.user.id,
+        dateKey: toUtcDateKey(now),
+        questionsCompleted: 1,
+        interviewsCompleted: 0,
+        xpAwarded: xpRes.amount,
+        now,
+      });
+
+      await evaluateAndUnlockAchievements({ userId: req.user.id, now });
     }
 
     return {
@@ -403,6 +418,8 @@ async function runWholeInterviewEvaluation({ interview, interviewId, userId, for
 
   const evaluationsColl = getCollection('evaluations');
   const answersColl = getCollection('answers');
+  const existingEvals = await evaluationsColl.find({ interview_id: interviewId, user_id: userId }).toArray();
+  const existingEvalMap = new Map(existingEvals.map((e) => [e.question_id, e]));
   const persistedEvals = [];
 
   const transcriptById = new Map(transcript.map((t) => [t.question_id, t]));
@@ -411,14 +428,26 @@ async function runWholeInterviewEvaluation({ interview, interviewId, userId, for
   const finalDetailedQuestions = rawDetails.map((qEval, idx) => {
     const qId = qEval.question_id || transcript[idx]?.question_id;
     const tItem = transcriptById.get(qId);
+    const existingEv = existingEvalMap.get(qId);
     const isSkipped = tItem?.status === 'skipped';
     const isUnanswered = tItem?.status === 'unanswered';
 
-    const score = isSkipped || isUnanswered ? 0 : (validateScore(qEval.score ?? qEval.overall_score) ?? 0);
-    const techAcc = isSkipped || isUnanswered ? 0 : (validateScore(qEval.technical_accuracy) ?? score);
-    const rel = isSkipped || isUnanswered ? 0 : (validateScore(qEval.relevance) ?? score);
-    const comp = isSkipped || isUnanswered ? 0 : (validateScore(qEval.completeness) ?? score);
-    const clar = isSkipped || isUnanswered ? 0 : (validateScore(qEval.clarity) ?? score);
+    // Canonical scoring policy: preserve persisted individual evaluation scores when present
+    const score = isSkipped || isUnanswered
+      ? 0
+      : (existingEv ? validateScore(existingEv.overall_score) : null) ?? (validateScore(qEval.score ?? qEval.overall_score) ?? 0);
+    const techAcc = isSkipped || isUnanswered
+      ? 0
+      : (existingEv ? validateScore(existingEv.technical_accuracy) : null) ?? (validateScore(qEval.technical_accuracy) ?? score);
+    const rel = isSkipped || isUnanswered
+      ? 0
+      : (existingEv ? validateScore(existingEv.relevance) : null) ?? (validateScore(qEval.relevance) ?? score);
+    const comp = isSkipped || isUnanswered
+      ? 0
+      : (existingEv ? validateScore(existingEv.completeness) : null) ?? (validateScore(qEval.completeness) ?? score);
+    const clar = isSkipped || isUnanswered
+      ? 0
+      : (existingEv ? validateScore(existingEv.clarity) : null) ?? (validateScore(qEval.clarity) ?? score);
 
     const status = isSkipped ? 'skipped' : isUnanswered ? 'unanswered' : 'evaluated';
 
@@ -536,31 +565,29 @@ async function runWholeInterviewEvaluation({ interview, interviewId, userId, for
     },
   });
 
-  // Award completion XP & milestone strictly ONCE
-  if (!interview.xp_awarded_for_completion) {
+  // Award completion XP & unlock eligible achievements strictly ONCE for genuine (non-fallback) interviews
+  if (!interview.xp_awarded_for_completion && !finalReport.is_fallback && counts.answered_questions > 0) {
     const xp = finalReport.xp_earned || Math.round(computedOverall * 10);
-    const achievementsColl = getCollection('achievements');
-    await achievementsColl.updateOne(
-      { user_id: userId, type: 'total_xp' },
-      { $inc: { value: xp } },
-      { upsert: true }
-    );
-
-    const existingFirst = await achievementsColl.findOne({
-      user_id: userId,
-      achievement_key: 'first_interview_complete',
+    const xpRes = await awardXp({
+      userId,
+      sourceActivity: `interview_complete:${interviewId}`,
+      rewardType: 'interview_completion',
+      amount: xp,
+      idempotencyKey: `complete:${userId}:${interviewId}`,
+      metadata: { interview_id: interviewId, overall_score: computedOverall },
+      now,
     });
-    if (!existingFirst) {
-      await achievementsColl.insertOne({
-        user_id: userId,
-        achievement_key: 'first_interview_complete',
-        title: 'First Step to Mastery',
-        description: 'Completed your first full PrepPulse interview session',
-        category: 'Milestone',
-        xp_reward: 200,
-        earned_at: now,
-      });
-    }
+
+    await recordQualifyingPracticeDay({
+      userId,
+      dateKey: toUtcDateKey(now),
+      questionsCompleted: 0,
+      interviewsCompleted: 1,
+      xpAwarded: xpRes.amount,
+      now,
+    });
+
+    await evaluateAndUnlockAchievements({ userId, now });
   }
 
   const updatedInterview = {

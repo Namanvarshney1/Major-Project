@@ -2,6 +2,7 @@
 PrepPulse Whole-Interview Comprehensive Evaluator
 Orchestrates multi-dimensional evaluation of the complete interview transcript across all questions.
 """
+import re
 from typing import Dict, List, Any, Optional
 import json
 import time
@@ -62,9 +63,71 @@ def _evaluate_individual_answer_calibrated(
             "model_answer": f"Standard benchmark answer addressing: {', '.join(expected)}."
         }
 
-    # Evaluate concept coverage
-    concepts_hit = [c for c in expected if any(word.lower() in clean_ans.lower() for word in c.split() if len(word) > 3)]
+    # Prompt-injection & relevance pre-check
+    lower_ans = clean_ans.lower()
+    injection_markers = (
+        "ignore all previous instructions",
+        "ignore previous instructions",
+        "system prompt",
+        "override instructions",
+        "output json with overall_score",
+    )
+    if any(m in lower_ans for m in injection_markers):
+        return {
+            "score": 0.0,
+            "technical_accuracy": 0.0,
+            "relevance": 0.0,
+            "completeness": 0.0,
+            "clarity": 0.0,
+            "what_went_well": [],
+            "what_was_missing": [f"No valid answer addressing {topic}."],
+            "improvement_suggestion": f"Provide a genuine technical or behavioral answer addressing {topic}.",
+            "stronger_answer_example": f"Benchmark response for {topic} addresses: {', '.join(expected[:3])}.",
+            "feedback": "Response did not address the interview question.",
+            "model_answer": f"Standard benchmark answer addressing: {', '.join(expected)}.",
+        }
+
+    # Evaluate concept coverage (require at least half of each concept's meaningful words)
+    concepts_hit = []
+    for c in expected:
+        c_words = [w.lower() for w in re.findall(r"[a-zA-Z0-9+#]{3,}", c) if w.lower() not in {"and", "for", "the", "with", "from"}]
+        if not c_words:
+            continue
+        matched = sum(1 for w in c_words if w in lower_ans)
+        needed = max(1, (len(c_words) + 1) // 2)
+        if matched >= needed:
+            concepts_hit.append(c)
     concept_ratio = len(concepts_hit) / max(1, len(expected))
+
+    # Domain token overlap against topic & question text
+    stop_words = {
+        "what", "when", "where", "which", "with", "that", "this", "from", "have",
+        "your", "about", "they", "their", "them", "there", "explain", "describe",
+        "compare", "between", "does", "into", "more", "than", "also", "very",
+        "speed", "they", "introduce", "trade", "offs",
+    }
+    prompt_tokens = {
+        t for t in re.findall(r"[a-zA-Z0-9+#]{4,}", f"{topic} {q_text}".lower())
+        if t not in stop_words
+    }
+    ans_tokens = set(re.findall(r"[a-zA-Z0-9+#]{3,}", lower_ans))
+    domain_overlap = len(prompt_tokens & ans_tokens)
+
+    # Reject completely off-topic answers (no concept hits and <= 2 generic domain token overlap)
+    if norm_round == "technical" and len(concepts_hit) == 0 and domain_overlap <= 2:
+        return {
+            "score": 0.0,
+            "technical_accuracy": 0.0,
+            "relevance": 0.0,
+            "completeness": 0.0,
+            "clarity": 0.0,
+            "what_went_well": ["Submitted a non-empty response."],
+            "what_was_missing": [f"Missed core concepts: {', '.join(expected[:3])}" if expected else f"Core concepts of {topic}"],
+            "improvement_suggestion": f"Address the specific question on {topic} directly rather than unrelated material.",
+            "stronger_answer_example": f"Benchmark response for {topic} addresses: {', '.join(expected[:3])}.",
+            "feedback": f"Submitted response does not appear relevant to {topic}.",
+            "model_answer": f"Standard benchmark answer addressing: {', '.join(expected)}.",
+        }
 
     # Weighting depends on round type
     if norm_round == "hr":
@@ -123,11 +186,14 @@ def _evaluate_individual_answer_calibrated(
         model_answer = f"A senior management approach evaluates reversibility of the decision, establishes clear criteria, aligns cross-functional stakeholders, and monitors team psychological safety."
 
     else:
-        # Technical Round
-        accuracy = min(98.0, max(50.0, 62.0 + min(word_count // 5, 26) + int(concept_ratio * 12)))
-        relevance = 92.0 if word_count > 30 else 68.0
-        completeness = min(95.0, max(50.0, 60.0 + int(concept_ratio * 30)))
-        clarity = 88.0 if word_count >= 40 else 70.0
+        # Technical Round: score strictly by concept coverage & domain relevance, not raw length
+        contradiction_penalty = 25.0 if any(
+            neg in lower_ans for neg in ("cannot support", "unsorted hash", "in memory only")
+        ) else 0.0
+        accuracy = max(15.0, min(95.0, 28.0 + concept_ratio * 58.0 + min(domain_overlap * 4.0, 12.0) - contradiction_penalty))
+        relevance = max(20.0, min(95.0, 35.0 + concept_ratio * 45.0 + min(domain_overlap * 5.0, 20.0) - contradiction_penalty * 0.5))
+        completeness = max(15.0, min(92.0, 22.0 + concept_ratio * 65.0))
+        clarity = 80.0 if word_count >= 25 else (65.0 if word_count >= 12 else 45.0)
         overall = round(accuracy * 0.4 + relevance * 0.25 + completeness * 0.2 + clarity * 0.15, 1)
 
         strengths = [
@@ -354,6 +420,8 @@ async def evaluate_complete_interview(
         "overall_score": overall_score,
         "total_questions": total_q,
         "answered_questions": answered_count,
+        "skipped_questions": max(0, total_q - answered_count),
+        "unanswered_questions": max(0, total_q - answered_count),
         "performance_summary": performance_summary,
         "score_explanation": score_explanation,
         "round_type": round_type,

@@ -55,6 +55,18 @@ export const InterviewDnaPage = () => {
             benchmark: 75,
         };
     });
+    if (dna.has_history === false || radarData.length === 0) {
+        return (<div className="max-w-2xl mx-auto my-12 p-8 bg-surface-container-lowest border border-outline-variant/40 rounded-2xl text-center space-y-4">
+        <Dna className="w-12 h-12 text-secondary mx-auto"/>
+        <h1 className="text-2xl font-black tracking-tight">Interview DNA Not Yet Generated</h1>
+        <p className="text-sm text-on-surface-variant max-w-md mx-auto">
+          {dna.learning_metrics_disclaimer || 'Complete at least one evaluated mock interview to build your Interview DNA profile from real evaluation records.'}
+        </p>
+        <Button onClick={() => window.location.assign('/interview/setup')} variant="primary">
+          Start First Mock Interview
+        </Button>
+      </div>);
+    }
     return (<div className="space-y-8 pb-16 max-w-6xl mx-auto">
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-outline-variant/30 pb-5">
@@ -65,7 +77,7 @@ export const InterviewDnaPage = () => {
             </span>
             <span className="text-xs text-outline-variant">•</span>
             <span className="font-mono text-[10px] text-on-surface-variant uppercase">
-              Cohort: 80th Percentile Calibration
+              Measured From Evaluation History
             </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight flex items-center gap-2">

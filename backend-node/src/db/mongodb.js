@@ -363,7 +363,8 @@ export async function createDbIndexes() {
     { interview_id: 1, question_id: 1, user_id: 1 },
     { unique: true, name: 'uniq_evaluation_per_user_question' }
   );
-  await ensureIndex('achievements', { user_id: 1, achievement_key: 1 });
+  await ensureIndex('achievements', { user_id: 1, achievement_key: 1 }, { unique: true });
+  await ensureIndex('xp_transactions', { user_id: 1, idempotency_key: 1 }, { unique: true, name: 'uniq_xp_idempotency' });
   await ensureIndex('practice_activity', { user_id: 1, date: 1 });
 }
 

@@ -1,9 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { Zap, Flame, CheckCircle2, Lock, Trophy, Target } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Zap, Flame, CheckCircle2, Lock, Trophy, Target, Play } from 'lucide-react';
 import { api } from '../../lib/api';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+
+function formatRemainingTime(seconds) {
+    const s = Math.max(0, Number(seconds) || 0);
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    return `${hrs}h ${mins}m`;
+}
+
 export const AchievementsPage = () => {
+    const navigate = useNavigate();
     const [data, setData] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
@@ -116,51 +126,68 @@ export const AchievementsPage = () => {
             <Flame className="w-6 h-6 fill-secondary"/>
           </div>
           <span className="text-3xl font-black font-mono tracking-tight block">
-            {data.streak_days} Days
+            {data.streak_days} {data.streak_days === 1 ? 'Day' : 'Days'}
           </span>
           <span className="text-[10px] font-mono uppercase tracking-widest text-on-surface-variant block font-bold">
-            Daily Practice Streak
+            Daily Practice Streak (Best: {data.longest_streak ?? data.streak_days} {(data.longest_streak ?? data.streak_days) === 1 ? 'Day' : 'Days'})
           </span>
           <p className="text-[11px] text-on-surface-variant leading-relaxed">
-            Practice at least once every 24 hours to preserve your cognitive streak.
+            {data.streak_policy || 'Complete at least 1 evaluated interview answer per UTC day to maintain your streak.'}
           </p>
         </div>
       </div>
 
-      {/* Daily Challenges */}
+      {/* Interactive Practice Directives */}
       <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-2xl p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold tracking-tight flex items-center gap-2">
             <Target className="w-4 h-4 text-secondary"/>
-            Active Practice Directives
+            Interactive Practice Directives
           </h2>
-          <span className="text-xs font-mono text-on-surface-variant">Resets in 12h</span>
+          <span className="text-xs font-mono text-on-surface-variant">
+            UTC Day Resets in {formatRemainingTime(data.resets_in_seconds)}
+          </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="p-4 bg-surface-container rounded-xl border border-outline-variant/30 flex items-center justify-between">
-            <div className="space-y-1">
-              <span className="text-xs font-bold block">Complete 1 System Design Mock</span>
-              <p className="text-[11px] text-on-surface-variant">
-                Synthesize architecture tradeoffs and caching layers.
-              </p>
+          {(data.directives || []).map((dir) => (
+            <div key={dir.id} className="p-4 bg-surface-container rounded-xl border border-outline-variant/30 flex flex-col justify-between gap-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold block">{dir.title}</span>
+                    {dir.is_introductory && (
+                      <Badge variant="outline" className="font-mono text-[9px] uppercase">Intro</Badge>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-on-surface-variant">{dir.description}</p>
+                  <p className="text-[10px] font-mono text-on-surface-variant">
+                    Criteria: {dir.completion_criteria}
+                  </p>
+                </div>
+                <Badge variant={dir.completed ? 'secondary' : 'outline'} className="font-mono text-[10px] font-bold shrink-0">
+                  {dir.completed ? 'Completed' : 'Active'}
+                </Badge>
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  variant={dir.completed ? 'outline' : 'primary'}
+                  size="sm"
+                  onClick={() => navigate('/interview/setup', {
+                    state: {
+                      topic: dir.topic,
+                      difficulty: dir.difficulty,
+                      interview_type: dir.round_type || 'technical',
+                    },
+                  })}
+                  className="gap-1.5 text-xs"
+                >
+                  <Play className="w-3 h-3"/>
+                  Start Practice
+                </Button>
+              </div>
             </div>
-            <Badge variant="secondary" className="font-mono text-[10px] font-bold">
-              +150 XP
-            </Badge>
-          </div>
-
-          <div className="p-4 bg-surface-container rounded-xl border border-outline-variant/30 flex items-center justify-between">
-            <div className="space-y-1">
-              <span className="text-xs font-bold block">Achieve ≥80% on a Coding Question</span>
-              <p className="text-[11px] text-on-surface-variant">
-                Address all boundary conditions and algorithmic complexity.
-              </p>
-            </div>
-            <Badge variant="secondary" className="font-mono text-[10px] font-bold">
-              +100 XP
-            </Badge>
-          </div>
+          ))}
         </div>
       </div>
 

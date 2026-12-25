@@ -1,27 +1,36 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../lib/authContext';
+import { api } from '../../lib/api';
 import {
-  Search,
   ChevronRight,
   Zap,
-  Bell,
   User,
   Settings,
   Award,
   LogOut,
   ShieldCheck,
-  ChevronDown,
-  Menu
+  Menu,
+  Flame,
+  CheckCircle2,
+  Circle,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
+
+function formatStreakLabel(days) {
+  if (!days || days <= 0) return 'Start Your Streak';
+  return days === 1 ? '1 Day Streak' : `${days} Days Streak`;
+}
 
 export const Header = ({ onMenuClick }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [streakOpen, setStreakOpen] = useState(false);
+  const [streakStats, setStreakStats] = useState(null);
   const dropdownRef = useRef(null);
+  const streakRef = useRef(null);
 
   const getBreadcrumbTitle = () => {
     const path = location.pathname;
@@ -38,21 +47,38 @@ export const Header = ({ onMenuClick }) => {
     return 'Overview';
   };
 
-  // Close dropdown on outside click
+  useEffect(() => {
+    let cancelled = false;
+    if (!user) return;
+    api.gamification
+      .getStreak()
+      .then((res) => {
+        if (!cancelled && res) setStreakStats(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user, location.pathname]);
+
   useEffect(() => {
     const handleOutsideClick = (e) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
         setDropdownOpen(false);
+      }
+      if (streakRef.current && !streakRef.current.contains(e.target)) {
+        setStreakOpen(false);
       }
     };
 
     const handleEscapeKey = (e) => {
       if (e.key === 'Escape') {
         setDropdownOpen(false);
+        setStreakOpen(false);
       }
     };
 
-    if (dropdownOpen) {
+    if (dropdownOpen || streakOpen) {
       document.addEventListener('mousedown', handleOutsideClick);
       document.addEventListener('keydown', handleEscapeKey);
     }
@@ -61,7 +87,7 @@ export const Header = ({ onMenuClick }) => {
       document.removeEventListener('mousedown', handleOutsideClick);
       document.removeEventListener('keydown', handleEscapeKey);
     };
-  }, [dropdownOpen]);
+  }, [dropdownOpen, streakOpen]);
 
   const handleLogout = async () => {
     setDropdownOpen(false);
@@ -78,9 +104,12 @@ export const Header = ({ onMenuClick }) => {
     ? user.name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()
     : 'PP';
 
+  const currentStreak = streakStats?.current_streak ?? 0;
+  const longestStreak = streakStats?.longest_streak ?? 0;
+
   return (
     <header className="fixed top-0 left-0 lg:left-72 right-0 h-16 bg-[#ffffff]/90 backdrop-blur-md border-b border-[#c6c7c0] z-40 flex items-center justify-between px-4 sm:px-6 lg:px-8 select-none">
-      {/* Left: Mobile Menu, Breadcrumbs & Search */}
+      {/* Left: Mobile Menu & Breadcrumbs */}
       <div className="flex items-center gap-3 sm:gap-6 min-w-0">
         {onMenuClick && (
           <button
@@ -97,28 +126,91 @@ export const Header = ({ onMenuClick }) => {
           <ChevronRight className="w-3.5 h-3.5 text-[#767871] shrink-0" />
           <span className="text-[#767871] truncate">{getBreadcrumbTitle()}</span>
         </div>
-
-        <div className="relative hidden md:flex items-center w-64 lg:w-72">
-          <Search className="w-4 h-4 absolute left-3 text-[#767871] pointer-events-none" />
-          <input
-            className="w-full pl-9 pr-12 py-1.5 bg-[#f6f4eb] border border-[#c6c7c0] rounded-lg text-xs text-[#1b1c17] placeholder:text-[#767871] focus:outline-none focus:border-[#1b1c17] focus:ring-1 focus:ring-[#c6f26a]"
-            placeholder="Search topics, competencies..."
-            type="text"
-          />
-          <span className="absolute right-2 font-mono text-[10px] text-[#454742] bg-[#e4e3da] px-1.5 py-0.5 rounded border border-[#c6c7c0]">
-            ⌘K
-          </span>
-        </div>
       </div>
 
-      {/* Right: Streak & Actions */}
-      <div className="flex items-center gap-4">
-        {/* Streak Pill */}
-        <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 border border-[#4b6700] bg-[#ffffff] rounded-full shadow-xs">
-          <span className="text-sm leading-none">🔥</span>
-          <span className="font-mono text-xs text-[#4b6700] font-semibold tracking-tight uppercase">
-            Active Streak
-          </span>
+      {/* Right: Functional Streak & Actions */}
+      <div className="flex items-center gap-3 sm:gap-4">
+        {/* Interactive Streak Pill & Popover */}
+        <div className="relative" ref={streakRef}>
+          <button
+            type="button"
+            onClick={() => setStreakOpen((prev) => !prev)}
+            aria-expanded={streakOpen}
+            aria-label="Daily Practice Streak"
+            className={`hidden sm:flex items-center gap-1.5 px-3 py-1 border rounded-full shadow-xs transition-colors cursor-pointer ${
+              currentStreak > 0
+                ? 'border-[#4b6700] bg-[#ffffff] text-[#4b6700] hover:bg-[#f6f4eb]'
+                : 'border-[#c6c7c0] bg-[#f6f4eb] text-[#454742] hover:border-[#1b1c17]'
+            }`}
+          >
+            <Flame className={`w-3.5 h-3.5 ${currentStreak > 0 ? 'text-[#4b6700]' : 'text-[#767871]'}`} />
+            <span className="font-mono text-xs font-semibold tracking-tight uppercase">
+              {formatStreakLabel(currentStreak)}
+            </span>
+          </button>
+
+          {streakOpen && (
+            <div className="absolute right-0 mt-2 w-72 bg-[#ffffff] border border-[#c6c7c0] rounded-xl shadow-lg p-4 z-50 space-y-3 text-left">
+              <div className="flex items-center justify-between border-b border-[#e4e3da] pb-2.5">
+                <div>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#767871] block">
+                    Practice Streak
+                  </span>
+                  <span className="text-sm font-bold text-[#1b1c17]">
+                    {currentStreak === 1 ? '1 Day' : `${currentStreak} Days`} Current
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#767871] block">
+                    Longest
+                  </span>
+                  <span className="text-sm font-mono font-bold text-[#4b6700]">
+                    {longestStreak === 1 ? '1 Day' : `${longestStreak} Days`}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#454742]">Today&apos;s Status:</span>
+                <span className={`font-mono font-semibold ${streakStats?.practiced_today ? 'text-[#4b6700]' : 'text-[#767871]'}`}>
+                  {streakStats?.practiced_today ? 'Practiced Today' : 'Not Practiced Yet'}
+                </span>
+              </div>
+
+              {Array.isArray(streakStats?.recent_days) && streakStats.recent_days.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#767871] block">
+                    Last 7 Days (UTC)
+                  </span>
+                  <div className="grid grid-cols-7 gap-1">
+                    {streakStats.recent_days.map((d) => (
+                      <div
+                        key={d.date}
+                        title={`${d.date}: ${d.questions_completed} evaluated`}
+                        className={`flex flex-col items-center py-1.5 rounded border text-[10px] font-mono ${
+                          d.practiced
+                            ? 'bg-[#c6f26a]/40 border-[#4b6700] text-[#141f00] font-bold'
+                            : 'bg-[#f6f4eb] border-[#e4e3da] text-[#767871]'
+                        }`}
+                      >
+                        {d.practiced ? (
+                          <CheckCircle2 className="w-3 h-3 text-[#4b6700] mb-0.5" />
+                        ) : (
+                          <Circle className="w-3 h-3 text-[#c6c7c0] mb-0.5" />
+                        )}
+                        <span>{d.date.slice(8)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <p className="text-[11px] text-[#767871] leading-relaxed border-t border-[#e4e3da] pt-2">
+                {streakStats?.policy ||
+                  'Complete at least 1 evaluated interview answer per UTC day to build and maintain your streak.'}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Quick Start Button */}
@@ -126,15 +218,6 @@ export const Header = ({ onMenuClick }) => {
           <Zap className="w-4 h-4 fill-current" />
           <span>Quick Start</span>
         </Button>
-
-        {/* Notifications */}
-        <button
-          aria-label="Notifications"
-          className="relative p-2 text-[#454742] hover:text-[#1b1c17] rounded-lg hover:bg-[#f0eee5] transition-colors cursor-pointer"
-        >
-          <Bell className="w-4 h-4" />
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#ba1a1a] ring-2 ring-[#ffffff]"></span>
-        </button>
 
         {/* User Profile Menu with Functional Dropdown */}
         <div className="relative" ref={dropdownRef}>
@@ -148,18 +231,13 @@ export const Header = ({ onMenuClick }) => {
             <div className="w-8 h-8 rounded-full bg-[#1b1c17] text-[#c6f26a] flex items-center justify-center font-bold text-xs ring-1 ring-[#c6c7c0] shadow-xs">
               {initials}
             </div>
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-[#767871] transition-transform duration-200 ${
-                dropdownOpen ? 'rotate-180 text-[#1b1c17]' : ''
-              }`}
-            />
           </button>
 
-          {/* Dropdown Menu */}
           {dropdownOpen && (
             <div
               role="menu"
-              className="absolute right-0 mt-2 w-64 bg-[#ffffff] border border-[#c6c7c0] rounded-xl shadow-xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150"
+              aria-label="Account options"
+              className="absolute right-0 mt-2 w-60 bg-[#ffffff] border border-[#c6c7c0] rounded-xl shadow-lg py-2 z-50 animate-in fade-in zoom-in-95 duration-100"
             >
               {/* User Identity Header */}
               <div className="px-4 py-3 border-b border-[#e4e3da] bg-[#fbf9f0]/60">
@@ -167,7 +245,7 @@ export const Header = ({ onMenuClick }) => {
                   {user?.name || 'PrepPulse Candidate'}
                 </p>
                 <p className="text-[11px] font-mono text-[#767871] truncate mt-0.5">
-                  {user?.email || 'candidate@preppulse.com'}
+                  {user?.email || ''}
                 </p>
                 {user?.profile?.target_role && (
                   <div className="mt-2 inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#f0eee5] text-[#4b6700] rounded text-[10px] font-mono font-medium border border-[#c6c7c0]">

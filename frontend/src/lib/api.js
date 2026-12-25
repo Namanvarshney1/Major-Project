@@ -136,6 +136,7 @@ class ApiClient {
     // Gamification Endpoints
     gamification = {
         getAchievements: () => this.request('/gamification/achievements'),
+        getStreak: () => this.request('/gamification/streak'),
     };
     // History Endpoints
     history = {

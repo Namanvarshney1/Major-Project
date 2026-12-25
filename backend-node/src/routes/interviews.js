@@ -246,6 +246,8 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
           difficulty: q.difficulty || difficulty,
           expected_concepts: q.expected_concepts || ['Core Principles'],
           evaluation_rubric: q.evaluation_rubric || 'Standard evaluation rubric',
+          reference_answer: q.reference_answer || '',
+          source: q.source || questionSource,
           order: q.order,
           created_at: now,
         };

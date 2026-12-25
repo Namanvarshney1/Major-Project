@@ -1,51 +1,56 @@
 """
 PrepPulse Internal AI Microservice Endpoints
-Exposes structured AI question generation, single answer evaluation, and whole interview debrief
-strictly to the Node.js application backend protected by service-to-service authentication.
+Exposes LangGraph-orchestrated AI question generation, single answer evaluation,
+and whole interview debrief strictly to the Node.js application backend,
+protected by fail-closed service-to-service authentication.
 """
+import hmac
 from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.logging import logger
-from app.ai.question_generator import generate_questions_for_interview
-from app.services.groq_evaluation_service import groq_evaluation_service
+from app.ai.workflow.graph import interview_workflow_app
 
 router = APIRouter(prefix="/internal/ai", tags=["Internal AI Service"])
 
 
 def verify_internal_secret(x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret")):
-    expected = settings.INTERNAL_SERVICE_SECRET
+    expected = (settings.INTERNAL_SERVICE_SECRET or "").strip()
     if not expected:
-        return
-    if not x_internal_secret or x_internal_secret != expected:
+        logger.error("INTERNAL_SERVICE_SECRET is not configured. Rejecting internal AI request.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Internal AI service secret is not configured.",
+        )
+    if not x_internal_secret or not hmac.compare_digest(x_internal_secret, expected):
         logger.warning("Unauthorized internal AI service access attempt.")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: Invalid or missing X-Internal-Secret header."
+            detail="Forbidden: Invalid or missing X-Internal-Secret header.",
         )
 
 
 class GenerateQuestionsRequest(BaseModel):
-    job_role: str
-    round_type: str = "technical"
-    difficulty: str = "mid"
-    topics: List[str]
+    job_role: str = Field(..., min_length=1, max_length=120)
+    round_type: str = Field(default="technical", max_length=40)
+    difficulty: str = Field(default="mid", max_length=40)
+    topics: List[str] = Field(..., max_length=20)
     total_questions: int = Field(default=5, ge=1, le=10)
 
 
 class EvaluateAnswerRequest(BaseModel):
     question: Dict[str, Any]
-    candidate_answer: str
-    job_role: str = "Senior Software Engineer"
-    difficulty: str = "mid"
-    round_type: str = "technical"
+    candidate_answer: str = Field(..., max_length=25000)
+    job_role: str = Field(default="Senior Software Engineer", max_length=120)
+    difficulty: str = Field(default="mid", max_length=40)
+    round_type: str = Field(default="technical", max_length=40)
 
 
 class WholeDebriefRequest(BaseModel):
     interview: Dict[str, Any]
-    transcript: List[Dict[str, Any]]
+    transcript: List[Dict[str, Any]] = Field(..., min_length=1, max_length=20)
 
 
 @router.get("/health")
@@ -55,46 +60,58 @@ async def internal_health():
         "status": "healthy",
         "service": "preppulse-python-ai-microservice",
         "model": settings.GROQ_MODEL,
-        "groq_configured": bool(settings.GROQ_API_KEY)
+        "groq_configured": bool(settings.GROQ_API_KEY),
+        "langgraph_integrated": True,
     }
 
 
 @router.post("/generate-questions")
 async def internal_generate_questions(
     req: GenerateQuestionsRequest,
-    x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret")
+    x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret"),
 ):
     verify_internal_secret(x_internal_secret)
-    questions = await generate_questions_for_interview(
-        job_role=req.job_role,
-        round_type=req.round_type,
-        difficulty=req.difficulty,
-        selected_topics=req.topics,
-        total_questions=req.total_questions
-    )
+    result = await interview_workflow_app.ainvoke({
+        "action_type": "generate_batch",
+        "job_role": req.job_role,
+        "interview_type": req.round_type,
+        "difficulty": req.difficulty,
+        "selected_topics": req.topics,
+        "total_questions": req.total_questions,
+    })
+    if result.get("error"):
+        raise HTTPException(status_code=500, detail=result["error"])
+    questions = result.get("generated_questions") or []
     return {"questions": questions, "count": len(questions)}
 
 
 @router.post("/evaluate-answer")
 async def internal_evaluate_answer(
     req: EvaluateAnswerRequest,
-    x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret")
+    x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret"),
 ):
     verify_internal_secret(x_internal_secret)
-    result = await groq_evaluation_service.evaluate_answer(
-        question=req.question,
-        answer_text=req.candidate_answer,
-        job_role=req.job_role,
-        difficulty=req.difficulty,
-        round_type=req.round_type
-    )
-    return result
+    result = await interview_workflow_app.ainvoke({
+        "action_type": "evaluate_answer",
+        "interview_id": str(req.question.get("interview_id") or "internal_eval"),
+        "user_id": str(req.question.get("user_id") or "internal_user"),
+        "job_role": req.job_role,
+        "difficulty": req.difficulty,
+        "interview_type": req.round_type,
+        "current_question": req.question,
+        "candidate_answer": req.candidate_answer,
+        "current_question_index": 0,
+        "total_questions": 2,
+    })
+    if result.get("error"):
+        raise HTTPException(status_code=500, detail=result["error"])
+    return result.get("current_evaluation") or {}
 
 
 @router.post("/whole-debrief")
 async def internal_whole_debrief(
     req: WholeDebriefRequest,
-    x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret")
+    x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret"),
 ):
     verify_internal_secret(x_internal_secret)
     questions = []
@@ -122,17 +139,19 @@ async def internal_whole_debrief(
         elif ans_text.strip():
             answers.append({
                 "question_id": q_id,
-                "answer_text": ans_text,
+                "answer_text": ans_text[:25000],
                 "status": item_status or "submitted",
                 "time_spent_seconds": item.get("time_spent_seconds") or 0,
             })
 
-    result = await groq_evaluation_service.evaluate_whole_interview(
-        interview={
-            **req.interview,
-            "total_questions": req.interview.get("total_questions") or len(questions),
-        },
-        questions=questions,
-        answers=answers,
-    )
-    return result
+    result = await interview_workflow_app.ainvoke({
+        "action_type": "whole_debrief",
+        "interview_id": str(req.interview.get("id") or req.interview.get("_id") or "internal_debrief"),
+        "user_id": str(req.interview.get("user_id") or "internal_user"),
+        "interview_payload": req.interview,
+        "transcript_questions": questions,
+        "transcript_answers": answers,
+    })
+    if result.get("error"):
+        raise HTTPException(status_code=500, detail=result["error"])
+    return result.get("final_report") or {}

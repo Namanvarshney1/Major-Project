@@ -300,8 +300,8 @@ describe('Phase F: End-to-End Platform & AI Service Integration', () => {
     assert.strictEqual(completeRes.status, 200);
     const reportData = await completeRes.json();
     assert.strictEqual(reportData.status, 'completed');
-    // Only 1 of 2 questions was answered (90) and 1 was unanswered (0) => arithmetic mean is 45
-    assert.strictEqual(reportData.overall_score, 45);
+    // Canonical individual evaluation (90.75) + 1 unanswered (0) => arithmetic mean is 45.4
+    assert.strictEqual(reportData.overall_score, 45.4);
     assert.strictEqual(reportData.answered_questions, 1);
     assert.strictEqual(reportData.unanswered_questions, 1);
 

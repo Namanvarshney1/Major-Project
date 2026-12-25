@@ -14,6 +14,26 @@ from app.core.logging import logger
 
 T = TypeVar("T", bound=BaseModel)
 
+FAILOVER_MODELS = [
+    "llama-3.3-70b-versatile",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "llama-3.1-8b-instant",
+]
+
+
+async def resolve_available_groq_model(client: groq.AsyncGroq, failed_model: str) -> Optional[str]:
+    """Discovers a working chat model from the Groq account when the configured model is unavailable."""
+    models_list = await client.models.list()
+    available_ids = {m.id for m in models_list.data}
+    for candidate in FAILOVER_MODELS:
+        if candidate != failed_model and candidate in available_ids:
+            return candidate
+    for m in models_list.data:
+        if m.id != failed_model and "whisper" not in m.id and "guard" not in m.id:
+            return m.id
+    return None
+
 
 class LLMClient:
     def __init__(self):
@@ -81,22 +101,12 @@ class LLMClient:
             except groq.NotFoundError:
                 logger.warning(f"Model '{model}' not found on Groq account. Resolving available models...")
                 try:
-                    models_list = await client.models.list()
-                    available_ids = {m.id for m in models_list.data}
-                    for candidate in ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]:
-                        if candidate in available_ids:
-                            self._active_model = candidate
-                            break
-                    if not self._active_model and models_list.data:
-                        for m in models_list.data:
-                            if "whisper" not in m.id and "guard" not in m.id:
-                                self._active_model = m.id
-                                break
-
-                    if self._active_model and self._active_model != model:
-                        raw_json = await _call_model(self._active_model)
+                    resolved = await resolve_available_groq_model(client, model)
+                    if resolved:
+                        self._active_model = resolved
+                        raw_json = await _call_model(resolved)
                         latency = round(time.time() - start_time, 2)
-                        logger.info(f"Groq structured response received via {self._active_model} in {latency}s.")
+                        logger.info(f"Groq structured response received via {resolved} in {latency}s.")
                         return schema(**raw_json)
                 except Exception as inner_exc:
                     logger.warning(f"Groq model resolution or inference failed: {inner_exc}")

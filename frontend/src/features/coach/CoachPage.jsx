@@ -62,15 +62,14 @@ export const CoachPage = () => {
         recommended_difficulty: 'senior',
         estimated_mins: 10,
         scenarios_count: 3,
-        projected_gain: '+8.4% PROJECTED MASTERY',
-        impact: 'High Impact',
+        impact: data.has_history ? 'History-Based Remediation' : 'General Starter Recommendation',
         history_based: Boolean(data.has_history),
         rationale: 'Calibrated diagnostic to systematically elevate core technical capabilities.'
     };
     const historical_diagnostic = data.historical_diagnostic || {
         completed_interviews: data.has_history ? 1 : 0,
-        average_score: 80,
-        detected_weaknesses: data.weak_topics || ['System Architecture'],
+        average_score: null,
+        detected_weaknesses: data.weak_topics || [],
         needs_baseline: !data.has_history
     };
     const drills = data.drills || [
@@ -138,7 +137,7 @@ export const CoachPage = () => {
                 <Clock className="w-3.5 h-3.5"/> Est. {prescription.estimated_mins} mins
               </span>
               <span className="text-xs font-mono text-secondary font-bold flex items-center gap-1">
-                <TrendingUp className="w-3.5 h-3.5"/> {prescription.projected_gain}
+                <TrendingUp className="w-3.5 h-3.5"/> {prescription.impact || (prescription.history_based ? 'History-Based Remediation' : 'General Starter Recommendation')}
               </span>
             </div>
 

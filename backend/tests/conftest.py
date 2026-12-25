@@ -1,6 +1,7 @@
 """
 Pytest Fixtures and Async Test Harness for PrepPulse Backend
 """
+import os
 from datetime import datetime, timezone
 import pytest
 import pytest_asyncio
@@ -15,10 +16,11 @@ from app.core.config import settings
 from app.ai.llm import llm_client
 
 # Ensure tests run with offline fallback mode and mock DB without hanging on external network calls
-settings.GROQ_API_KEY = ""
+if os.getenv("PREPPULSE_RUN_LIVE_GROQ") != "1":
+    settings.GROQ_API_KEY = ""
+    llm_client._client = None
+    llm_client._api_key = ""
 settings.ALLOW_MOCK_DB = True
-llm_client._client = None
-llm_client._api_key = ""
 
 
 @pytest_asyncio.fixture(scope="function")

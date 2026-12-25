@@ -158,6 +158,12 @@ class Settings(BaseSettings):
         if self.ENVIRONMENT == "production":
             if not self.GROQ_API_KEY:
                 raise ValueError("GROQ_API_KEY must be configured in production environment.")
+            if self.JWT_SECRET_KEY == "preppulse-super-secure-production-jwt-secret-key-32chars-min!":
+                raise ValueError("Default JWT_SECRET_KEY is not permitted in production environment.")
+            if self.INTERNAL_SERVICE_SECRET == "preppulse-internal-ai-service-secret-token-key-32chars":
+                raise ValueError("Default INTERNAL_SERVICE_SECRET is not permitted in production environment.")
+            if not (self.INTERNAL_SERVICE_SECRET or "").strip():
+                raise ValueError("INTERNAL_SERVICE_SECRET must be configured in production environment.")
             if "localhost" in self.MONGODB_URI and not self.ALLOW_MOCK_DB:
                 logger.warning("Production environment is configured with localhost MONGODB_URI.")
 

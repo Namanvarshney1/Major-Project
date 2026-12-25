@@ -516,7 +516,7 @@ describe('Part 2: Mock Interview System Verification Suite (MockDb + AI HTTP Stu
     assert.strictEqual(report.evaluation_source, 'ai_service');
     assert.strictEqual(report.is_fallback, false);
     assert.deepStrictEqual(report.selected_topics, ['React', 'Node.js', 'SQL']);
-    assert.strictEqual(report.overall_score, 56); // (84 + 0 + 84) / 3 = 56
+    assert.strictEqual(report.overall_score, 56.8); // Canonical persisted evals (85.2 + 0 + 85.2) / 3 = 56.8
     assert.strictEqual(report.detailed_questions[1].status, 'skipped');
     assert.strictEqual(report.detailed_questions[1].score, 0);
     assert.strictEqual(report.detailed_questions[1].candidate_answer, '');
@@ -526,7 +526,7 @@ describe('Part 2: Mock Interview System Verification Suite (MockDb + AI HTTP Stu
       headers: { Authorization: `Bearer ${tokenA}` },
     });
     assert.strictEqual(refreshRep.status, 200);
-    assert.strictEqual((await refreshRep.json()).overall_score, 56);
+    assert.strictEqual((await refreshRep.json()).overall_score, 56.8);
 
     // History filter total matches filtered count accurately
     const histRes = await fetch(`${baseUrl}/api/v1/history/?role=Full%20Stack&difficulty=senior`, {
