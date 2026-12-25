@@ -97,8 +97,42 @@ async def internal_whole_debrief(
     x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret")
 ):
     verify_internal_secret(x_internal_secret)
-    result = await groq_evaluation_service.evaluate_whole_interview_transcript(
-        interview=req.interview,
-        transcript=req.transcript
+    questions = []
+    answers = []
+    for idx, item in enumerate(req.transcript, start=1):
+        q_id = str(item.get("question_id") or f"q_{idx}")
+        questions.append({
+            "id": q_id,
+            "order": item.get("order") or idx,
+            "topic": item.get("topic") or "General",
+            "difficulty": item.get("difficulty") or req.interview.get("difficulty", "mid"),
+            "question_text": item.get("question_text") or "",
+            "expected_concepts": item.get("expected_concepts") or [],
+            "evaluation_rubric": item.get("evaluation_rubric") or "",
+        })
+        item_status = (item.get("status") or "").lower()
+        ans_text = item.get("candidate_answer") or ""
+        if item_status == "skipped":
+            answers.append({
+                "question_id": q_id,
+                "answer_text": "",
+                "status": "skipped",
+                "time_spent_seconds": item.get("time_spent_seconds") or 0,
+            })
+        elif ans_text.strip():
+            answers.append({
+                "question_id": q_id,
+                "answer_text": ans_text,
+                "status": item_status or "submitted",
+                "time_spent_seconds": item.get("time_spent_seconds") or 0,
+            })
+
+    result = await groq_evaluation_service.evaluate_whole_interview(
+        interview={
+            **req.interview,
+            "total_questions": req.interview.get("total_questions") or len(questions),
+        },
+        questions=questions,
+        answers=answers,
     )
     return result

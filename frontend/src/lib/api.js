@@ -1,5 +1,11 @@
 const API_BASE_URL = '/api/v1';
 class ApiClient {
+    constructor() {
+        this.unauthorizedHandler = null;
+    }
+    setUnauthorizedHandler(handler) {
+        this.unauthorizedHandler = typeof handler === 'function' ? handler : null;
+    }
     getToken() {
         return localStorage.getItem('preppulse_token');
     }
@@ -21,13 +27,32 @@ class ApiClient {
             try {
                 const errorData = await response.json();
                 if (errorData.detail) {
-                    errorMessage = typeof errorData.detail === 'string' ? errorData.detail : JSON.stringify(errorData.detail);
+                    if (typeof errorData.detail === 'string') {
+                        errorMessage = errorData.detail;
+                    }
+                    else if (Array.isArray(errorData.detail)) {
+                        errorMessage = errorData.detail
+                            .map((item) => item?.message || item?.msg || JSON.stringify(item))
+                            .join(' ');
+                    }
+                    else {
+                        errorMessage = JSON.stringify(errorData.detail);
+                    }
                 }
             }
             catch {
                 // Fallback to status text
             }
-            throw new Error(errorMessage);
+            const isAuthCredentialRoute = endpoint === '/auth/login' || endpoint === '/auth/register';
+            if (response.status === 401 && !isAuthCredentialRoute && this.unauthorizedHandler) {
+                this.unauthorizedHandler();
+            }
+            const err = new Error(errorMessage);
+            err.status = response.status;
+            throw err;
+        }
+        if (response.status === 204) {
+            return null;
         }
         return response.json();
     }
@@ -41,34 +66,42 @@ class ApiClient {
             method: 'POST',
             body: JSON.stringify(data),
         }),
+        logout: () => this.request('/auth/logout', {
+            method: 'POST',
+        }),
         getProfile: () => this.request('/auth/me'),
         updateProfile: (data) => this.request('/auth/me', {
             method: 'PUT',
             body: JSON.stringify(data),
         }),
-        deleteAccount: () => this.request('/auth/me', {
+        deleteAccount: (data) => this.request('/auth/me', {
             method: 'DELETE',
+            body: data ? JSON.stringify(data) : undefined,
         }),
     };
     // Interview Endpoints
     interviews = {
-        create: (data) => this.request('/interviews/', {
+        create: (data, idempotencyKey = null) => this.request('/interviews/', {
             method: 'POST',
-            body: JSON.stringify(data),
+            headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+            body: JSON.stringify(idempotencyKey ? { ...data, idempotency_key: idempotencyKey } : data),
         }),
         getActive: () => this.request('/interviews/active'),
         getById: (id) => this.request(`/interviews/${id}`),
-        skip: (id) => this.request(`/interviews/${id}/skip`, {
+        skip: (id, questionId = null) => this.request(`/interviews/${id}/skip`, {
             method: 'POST',
+            body: JSON.stringify(questionId ? { question_id: questionId } : {}),
         }),
-        end: (id) => this.request(`/interviews/${id}/end`, {
+        end: (id, reason = 'manual') => this.request(`/interviews/${id}/end`, {
             method: 'POST',
+            body: JSON.stringify({ reason }),
         }),
-        saveAnswer: (interviewId, questionId, answerText, timeSpentSeconds = 0) => this.request(`/interviews/${interviewId}/questions/${questionId}/save`, {
+        saveAnswer: (interviewId, questionId, answerText, timeSpentSeconds = 0, updateIndex = true) => this.request(`/interviews/${interviewId}/questions/${questionId}/save`, {
             method: 'POST',
             body: JSON.stringify({
                 answer_text: answerText,
                 time_spent_seconds: timeSpentSeconds,
+                update_index: updateIndex,
             }),
         }),
         submitAnswer: (interviewId, questionId, answerText, timeSpentSeconds = 0) => this.request(`/interviews/${interviewId}/questions/${questionId}/answer`, {

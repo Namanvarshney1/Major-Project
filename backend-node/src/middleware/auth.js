@@ -1,32 +1,39 @@
-import { verifyAccessToken } from '../services/security.js';
+import { verifyAccessTokenDetailed, isTokenRevoked } from '../services/security.js';
 import { getCollection } from '../db/mongodb.js';
 import { ObjectId } from 'mongodb';
 
 export async function requireAuth(req, res, next) {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  if (!authHeader || typeof authHeader !== 'string') {
     return res.status(401).json({ detail: 'Not authenticated. Bearer token missing.' });
   }
 
-  const token = authHeader.split(' ')[1];
-  const payload = verifyAccessToken(token);
-  if (!payload || !payload.sub) {
-    return res.status(401).json({ detail: 'Invalid or expired authentication token.' });
+  const parts = authHeader.trim().split(/\s+/);
+  if (parts.length !== 2 || parts[0].toLowerCase() !== 'bearer' || !parts[1]) {
+    return res.status(401).json({ detail: 'Malformed Authorization header. Expected Bearer token.' });
+  }
+
+  const token = parts[1];
+  const verification = verifyAccessTokenDetailed(token);
+  if (!verification.valid) {
+    const detail = verification.reason === 'expired'
+      ? 'Access token has expired. Please sign in again.'
+      : 'Invalid authentication token.';
+    return res.status(401).json({ detail });
+  }
+
+  const payload = verification.payload;
+  if (!payload || !payload.sub || !ObjectId.isValid(String(payload.sub))) {
+    return res.status(401).json({ detail: 'Invalid authentication token payload.' });
   }
 
   try {
-    const usersColl = getCollection('users');
-    let userQuery = { email: payload.email };
-    try {
-      userQuery = { _id: new ObjectId(payload.sub) };
-    } catch {
-      userQuery = { _id: payload.sub };
+    if (payload.jti && await isTokenRevoked(payload.jti)) {
+      return res.status(401).json({ detail: 'Session has been logged out. Please sign in again.' });
     }
 
-    let user = await usersColl.findOne(userQuery);
-    if (!user && payload.email) {
-      user = await usersColl.findOne({ email: payload.email });
-    }
+    const usersColl = getCollection('users');
+    const user = await usersColl.findOne({ _id: new ObjectId(String(payload.sub)) });
 
     if (!user) {
       return res.status(401).json({ detail: 'User session invalid or candidate account not found.' });
@@ -41,9 +48,13 @@ export async function requireAuth(req, res, next) {
       created_at: user.created_at,
       updated_at: user.updated_at,
     };
+    req.auth = {
+      jti: payload.jti || null,
+      exp: payload.exp || null,
+    };
     next();
   } catch (err) {
-    return res.status(500).json({ detail: `Authentication error: ${err.message}` });
+    next(err);
   }
 }
 

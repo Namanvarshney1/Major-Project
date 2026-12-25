@@ -1,3 +1,4 @@
+
 """
 Interview Session Pydantic Schemas
 """
@@ -8,25 +9,44 @@ from pydantic import BaseModel, Field
 
 class InterviewCreate(BaseModel):
     job_role: str = Field(default="Software Engineer")
-    round_type: str = Field(default="technical", description="technical, hr, pi, or managerial")
-    interview_type: Optional[str] = Field(default="technical", description="legacy compatibility")
-    difficulty: str = Field(default="senior", description="junior, mid, senior, or staff")
-    selected_topics: List[str] = Field(default_factory=lambda: ["Data Structures and Algorithms", "System Design"])
-    total_questions: int = Field(default=5, ge=1, le=10)
+    round_type: str = Field(
+        default="technical",
+        description="technical, hr, pi, or managerial"
+    )
+    interview_type: Optional[str] = Field(
+        default="technical",
+        description="legacy compatibility"
+    )
+    difficulty: str = Field(
+        default="senior",
+        description="junior, mid, senior, or staff"
+    )
+    selected_topics: List[str] = Field(
+        default_factory=lambda: [
+            "Data Structures and Algorithms",
+            "System Design"
+        ]
+    )
+    total_questions: int = Field(default=5, ge=1, le=15)
     timed_mode: bool = Field(default=True)
     time_limit_mins: int = Field(default=10, ge=1, le=120)
 
     @classmethod
     def normalize_round(cls, v: Any) -> str:
         val = str(v or "technical").strip().lower()
+
         if val in ("technical", "hr", "pi", "managerial"):
             return val
+
         if val in ("personal", "personal interview"):
             return "pi"
+
         if val in ("hr & culture", "hr & culture fit"):
             return "hr"
+
         if val in ("managerial & leadership", "leadership"):
             return "managerial"
+
         return "technical"
 
 
@@ -45,9 +65,15 @@ class QuestionResponse(BaseModel):
 
 
 class AnswerSubmit(BaseModel):
-    answer_text: str = Field(default="", description="Candidate's typed or dictated answer")
+    answer_text: str = Field(
+        default="",
+        description="Candidate's typed or dictated answer"
+    )
     time_spent_seconds: Optional[int] = Field(default=0, ge=0)
-    evaluate_immediate: Optional[bool] = Field(default=False, description="Whether to evaluate immediately for single question test")
+    evaluate_immediate: Optional[bool] = Field(
+        default=False,
+        description="Whether to evaluate immediately for single question test"
+    )
 
 
 class InterviewResponse(BaseModel):

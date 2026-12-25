@@ -11,11 +11,12 @@ import {
   Award,
   LogOut,
   ShieldCheck,
-  ChevronDown
+  ChevronDown,
+  Menu
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 
-export const Header = () => {
+export const Header = ({ onMenuClick }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -62,9 +63,9 @@ export const Header = () => {
     };
   }, [dropdownOpen]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setDropdownOpen(false);
-    logout();
+    await logout();
     navigate('/login');
   };
 
@@ -78,16 +79,26 @@ export const Header = () => {
     : 'PP';
 
   return (
-    <header className="fixed top-0 left-72 right-0 h-16 bg-[#ffffff]/90 backdrop-blur-md border-b border-[#c6c7c0] z-40 flex items-center justify-between px-8 select-none">
-      {/* Left: Breadcrumbs & Search */}
-      <div className="flex items-center gap-6">
-        <div className="flex items-center gap-1.5 text-xs text-[#454742]">
+    <header className="fixed top-0 left-0 lg:left-72 right-0 h-16 bg-[#ffffff]/90 backdrop-blur-md border-b border-[#c6c7c0] z-40 flex items-center justify-between px-4 sm:px-6 lg:px-8 select-none">
+      {/* Left: Mobile Menu, Breadcrumbs & Search */}
+      <div className="flex items-center gap-3 sm:gap-6 min-w-0">
+        {onMenuClick && (
+          <button
+            type="button"
+            onClick={onMenuClick}
+            aria-label="Open navigation menu"
+            className="lg:hidden p-2 -ml-1 text-[#454742] hover:text-[#1b1c17] rounded-lg hover:bg-[#f0eee5] cursor-pointer"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        )}
+        <div className="flex items-center gap-1.5 text-xs text-[#454742] truncate">
           <span className="font-semibold text-[#1b1c17]">PrepPulse</span>
-          <ChevronRight className="w-3.5 h-3.5 text-[#767871]" />
-          <span className="text-[#767871]">{getBreadcrumbTitle()}</span>
+          <ChevronRight className="w-3.5 h-3.5 text-[#767871] shrink-0" />
+          <span className="text-[#767871] truncate">{getBreadcrumbTitle()}</span>
         </div>
 
-        <div className="relative flex items-center w-72">
+        <div className="relative hidden md:flex items-center w-64 lg:w-72">
           <Search className="w-4 h-4 absolute left-3 text-[#767871] pointer-events-none" />
           <input
             className="w-full pl-9 pr-12 py-1.5 bg-[#f6f4eb] border border-[#c6c7c0] rounded-lg text-xs text-[#1b1c17] placeholder:text-[#767871] focus:outline-none focus:border-[#1b1c17] focus:ring-1 focus:ring-[#c6f26a]"

@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { getCollection } from '../db/mongodb.js';
 import { requireAuth } from '../middleware/auth.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
 
 const router = Router();
 
-router.get('/', requireAuth, async (req, res) => {
+router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const user = req.user;
   const targetRole = user.profile?.target_role || 'Senior Backend Engineer (Java & Distributed Systems)';
@@ -132,7 +133,7 @@ router.get('/', requireAuth, async (req, res) => {
     total_xp: totalXp,
     level,
   });
-});
+}));
 
 export default router;
 

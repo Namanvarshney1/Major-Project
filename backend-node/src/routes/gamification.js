@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { getCollection } from '../db/mongodb.js';
 import { requireAuth } from '../middleware/auth.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
 
 const router = Router();
 
@@ -47,7 +48,7 @@ const ALL_ACHIEVEMENTS = [
   },
 ];
 
-router.get('/achievements', requireAuth, async (req, res) => {
+router.get('/achievements', requireAuth, asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const achievementsColl = getCollection('achievements');
   const activityColl = getCollection('practice_activity');
@@ -88,7 +89,7 @@ router.get('/achievements', requireAuth, async (req, res) => {
     streak_days: streakDays,
     achievements: achievementsList,
   });
-});
+}));
 
 export default router;
 

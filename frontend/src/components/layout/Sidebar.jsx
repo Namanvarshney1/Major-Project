@@ -1,30 +1,38 @@
 import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/authContext';
-import { LayoutDashboard, PlayCircle, Brain, Fingerprint, GitFork, History, BookOpen, Award, Settings, LogOut } from 'lucide-react';
-export const Sidebar = () => {
+import { LayoutDashboard, PlayCircle, Brain, Fingerprint, GitFork, History, BookOpen, Award, Settings, LogOut, X } from 'lucide-react';
+export const Sidebar = ({ isOpen = false, onClose }) => {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
-    const handleLogout = () => {
-        logout();
+    const handleLogout = async () => {
+        if (onClose) onClose();
+        await logout();
         navigate('/login');
     };
     const navLinkClasses = ({ isActive }) => `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${isActive
         ? 'bg-[#1a1c18] text-[#ffffff] font-semibold'
         : 'text-[#454742] hover:bg-[#eae8df] hover:text-[#1b1c17]'}`;
-    return (<aside className="fixed left-0 top-0 h-screen w-72 bg-[#ffffff] border-r border-[#c6c7c0] z-50 flex flex-col justify-between select-none">
+    return (<>
+      {isOpen && (<div className="fixed inset-0 bg-[#1b1c17]/40 z-40 lg:hidden" onClick={onClose} aria-hidden="true"/>)}
+      <aside className={`fixed left-0 top-0 h-screen w-72 bg-[#ffffff] border-r border-[#c6c7c0] z-50 flex flex-col justify-between select-none transition-transform duration-200 lg:translate-x-0 ${isOpen ? 'translate-x-0' : '-translate-x-full'}`}>
       <div className="flex flex-col flex-1 overflow-y-auto">
         {/* Brand Header */}
-        <div className="h-16 px-6 flex items-center gap-3 border-b border-[#c6c7c0]">
-          <img alt="PrepPulse Logo" className="h-8 w-8 object-contain rounded-md" src="/logo.svg"/>
-          <div className="flex flex-col">
-            <span className="font-display text-lg font-bold text-[#1b1c17] tracking-tight leading-none">
-              PrepPulse
-            </span>
-            <span className="font-mono text-[10px] text-[#767871] font-semibold tracking-wider uppercase mt-1">
-              Precision Suite
-            </span>
+        <div className="h-16 px-6 flex items-center justify-between border-b border-[#c6c7c0]">
+          <div className="flex items-center gap-3">
+            <img alt="PrepPulse Logo" className="h-8 w-8 object-contain rounded-md" src="/logo.svg"/>
+            <div className="flex flex-col">
+              <span className="font-display text-lg font-bold text-[#1b1c17] tracking-tight leading-none">
+                PrepPulse
+              </span>
+              <span className="font-mono text-[10px] text-[#767871] font-semibold tracking-wider uppercase mt-1">
+                Precision Suite
+              </span>
+            </div>
           </div>
+          {onClose && (<button type="button" onClick={onClose} aria-label="Close navigation menu" className="lg:hidden p-1.5 rounded-lg text-[#454742] hover:bg-[#f0eee5] cursor-pointer">
+              <X className="w-4 h-4"/>
+            </button>)}
         </div>
 
         {/* Navigation Sections */}
@@ -107,5 +115,6 @@ export const Sidebar = () => {
           </button>
         </div>
       </div>
-    </aside>);
+    </aside>
+    </>);
 };

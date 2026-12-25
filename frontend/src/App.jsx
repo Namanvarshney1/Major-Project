@@ -2,7 +2,7 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './lib/authContext';
-import { ProtectedRoute } from './features/auth/ProtectedRoute';
+import { ProtectedRoute, PublicOnlyRoute } from './features/auth/ProtectedRoute';
 import { AppLayout } from './components/layout/AppLayout';
 // Pages
 import { LandingPage } from './features/landing/LandingPage';
@@ -35,8 +35,8 @@ export function App() {
           <Routes>
             {/* Public Routes */}
             <Route path="/" element={<LandingPage />}/>
-            <Route path="/login" element={<LoginPage />}/>
-            <Route path="/register" element={<RegisterPage />}/>
+            <Route path="/login" element={<PublicOnlyRoute><LoginPage /></PublicOnlyRoute>}/>
+            <Route path="/register" element={<PublicOnlyRoute><RegisterPage /></PublicOnlyRoute>}/>
 
             {/* Protected Routes inside AppLayout */}
             <Route path="/dashboard" element={<ProtectedRoute>

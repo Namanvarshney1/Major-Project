@@ -5,10 +5,10 @@ Authentication: HTTP Bearer Token (`Authorization: Bearer <token>`)
 
 ---
 
-## 1. Authentication Endpoints
+## 1. Authentication & User Management Endpoints
 
 ### `POST /auth/register`
-Creates a new candidate account.
+Creates a new candidate account (rate-limited by `RATE_LIMIT_PER_MINUTE`). Email is normalized (`trim().toLowerCase()`).
 - **Request Body**:
   ```json
   {
@@ -28,12 +28,28 @@ Creates a new candidate account.
   {
     "access_token": "eyJhbGciOi...",
     "token_type": "bearer",
-    "user": { "id": "67b9f...", "name": "Arjun Patel", "email": "arjun.patel@example.com" }
+    "user": {
+      "id": "67b9f...",
+      "name": "Arjun Patel",
+      "email": "arjun.patel@example.com",
+      "profile": {
+        "target_role": "Backend Engineer",
+        "target_level": "Mid",
+        "experience_years": 3,
+        "primary_language": "Java"
+      },
+      "preferences": {
+        "theme": "light",
+        "timed_mode_default": true,
+        "sound_enabled": true
+      }
+    }
   }
   ```
+- **Errors**: `400` duplicate email, `422` validation error, `429` rate limit exceeded.
 
 ### `POST /auth/login`
-Authenticates with email and password.
+Authenticates with normalized email and password (rate-limited by `RATE_LIMIT_PER_MINUTE`). Returns an identical `401` message for unknown email or invalid password.
 - **Request Body**:
   ```json
   {
@@ -41,16 +57,32 @@ Authenticates with email and password.
     "password": "ValidPassword123!"
   }
   ```
-- **Response** (`200 OK`): Auth token and user payload.
+- **Response** (`200 OK`): Auth token (`HS256` JWT with `jti`) and sanitized user payload (no `password_hash`).
+
+### `POST /auth/logout`
+Requires Bearer token. Persistently revokes the current token's `jti` in the `revoked_tokens` collection.
+- **Response** (`200 OK`):
+  ```json
+  { "success": true, "message": "Logged out successfully." }
+  ```
 
 ### `GET /auth/me`
-Retrieves authenticated candidate's profile and preferences.
+Requires Bearer token. Retrieves authenticated candidate's sanitized profile and preferences.
 
-### `PUT /auth/me`
-Updates candidate settings, target roles, or preferences.
+### `PUT /auth/me` and `PATCH /auth/me`
+Requires Bearer token. Performs strict partial updates on `name`, `profile` (`target_role`, `target_level` in `Junior|Mid|Senior|Staff`, `experience_years` `0–50`, `primary_language`), and `preferences` (`theme` in `light|ivory|dark`, `timed_mode_default`, `sound_enabled`). Unspecified keys are preserved; protected fields (`id`, `_id`, `email`, `password_hash`, `role`) are rejected (`422`).
 
 ### `DELETE /auth/me`
-Permanently deletes candidate account and all associated interview records.
+Requires Bearer token, explicit confirmation, and password verification. Permanently deletes the user account and all associated `interviews`, `questions`, `answers`, `evaluations`, `achievements`, `practice_activity`, and `revoked_tokens` records, and revokes the active JWT.
+- **Request Body**:
+  ```json
+  {
+    "confirmation": "DELETE",
+    "password": "ValidPassword123!"
+  }
+  ```
+- **Response** (`200 OK`): `{ "success": true, "message": "Account and all associated records permanently deleted.", "deleted_counts": { ... } }`
+- **Errors**: `401` unauthenticated, `403` incorrect password, `422` missing or invalid confirmation.
 
 ---
 
