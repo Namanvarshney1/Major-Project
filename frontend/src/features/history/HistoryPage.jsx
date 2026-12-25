@@ -100,6 +100,7 @@ export const HistoryPage = () => {
               <option value="">All Statuses</option>
               <option value="completed">Completed</option>
               <option value="in_progress">In Progress</option>
+              <option value="expired">Expired</option>
               <option value="abandoned">Abandoned</option>
             </select>
           </div>
@@ -142,6 +143,7 @@ export const HistoryPage = () => {
               <tbody className="divide-y divide-outline-variant/20 text-xs">
                 {sessions.map((item) => {
                 const isCompleted = item.status === 'completed';
+                const isExpired = item.status === 'expired';
                 const isInProgress = item.status === 'in_progress';
                 return (<tr key={item.id} className="hover:bg-surface-container-low transition-colors">
                       <td className="py-4 px-5">
@@ -188,7 +190,7 @@ export const HistoryPage = () => {
                       </td>
 
                       <td className="py-4 px-5 text-right">
-                        {isCompleted ? (<Button variant="ghost" size="sm" onClick={() => navigate(`/interview/${item.id}/report`)} className="gap-1.5 text-xs font-semibold hover:bg-surface-container">
+                        {isCompleted || isExpired ? (<Button variant="ghost" size="sm" onClick={() => navigate(`/interview/${item.id}/report`)} className="gap-1.5 text-xs font-semibold hover:bg-surface-container">
                             Report <ExternalLink className="w-3 h-3"/>
                           </Button>) : isInProgress ? (<Button variant="primary" size="sm" onClick={() => navigate(`/interview/${item.id}`)} className="gap-1.5 text-xs font-semibold">
                             Resume <ArrowRight className="w-3 h-3"/>

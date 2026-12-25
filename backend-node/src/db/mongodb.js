@@ -327,20 +327,45 @@ export function getCollection(name) {
 
 export async function createDbIndexes() {
   if (!db) return;
-  try {
-    await db.collection('users').createIndex({ email: 1 }, { unique: true });
-    await db.collection('revoked_tokens').createIndex({ jti: 1 }, { unique: true });
-    await db.collection('revoked_tokens').createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 });
-    await db.collection('interviews').createIndex({ user_id: 1, status: 1 });
-    await db.collection('interviews').createIndex({ created_at: -1 });
-    await db.collection('questions').createIndex({ interview_id: 1, order: 1 });
-    await db.collection('answers').createIndex({ interview_id: 1, question_id: 1 });
-    await db.collection('evaluations').createIndex({ interview_id: 1, question_id: 1 });
-    await db.collection('achievements').createIndex({ user_id: 1, achievement_key: 1 });
-    await db.collection('practice_activity').createIndex({ user_id: 1, date: 1 });
-  } catch (err) {
-    console.warn('[MongoDB] Index creation note:', err.message);
-  }
+  const ensureIndex = async (collectionName, keys, options = {}) => {
+    try {
+      await db.collection(collectionName).createIndex(keys, options);
+    } catch (err) {
+      // MongoDB raises IndexOptionsConflict (85) when Python/legacy created same key with different options
+      console.warn(`[MongoDB] Index note on '${collectionName}' (${JSON.stringify(keys)}):`, err.message);
+    }
+  };
+
+  await ensureIndex('users', { email: 1 }, { unique: true });
+  await ensureIndex('revoked_tokens', { jti: 1 }, { unique: true });
+  await ensureIndex('revoked_tokens', { expires_at: 1 }, { expireAfterSeconds: 0 });
+  await ensureIndex('interviews', { user_id: 1, status: 1 });
+  await ensureIndex('interviews', { created_at: -1 });
+  await ensureIndex(
+    'interviews',
+    { user_id: 1, idempotency_key: 1 },
+    {
+      unique: true,
+      name: 'uniq_interview_idempotency_key',
+      partialFilterExpression: { idempotency_key: { $type: 'string' } },
+    }
+  );
+  await ensureIndex('questions', { interview_id: 1, order: 1 });
+  await ensureIndex('answers', { interview_id: 1, question_id: 1 }, { unique: true });
+  await ensureIndex(
+    'answers',
+    { interview_id: 1, question_id: 1, user_id: 1 },
+    { unique: true, name: 'uniq_answer_per_user_question' }
+  );
+  await ensureIndex('evaluations', { interview_id: 1, question_id: 1 });
+  await ensureIndex(
+    'evaluations',
+    { interview_id: 1, question_id: 1, user_id: 1 },
+    { unique: true, name: 'uniq_evaluation_per_user_question' }
+  );
+  await ensureIndex('achievements', { user_id: 1, achievement_key: 1 }, { unique: true });
+  await ensureIndex('xp_transactions', { user_id: 1, idempotency_key: 1 }, { unique: true, name: 'uniq_xp_idempotency' });
+  await ensureIndex('practice_activity', { user_id: 1, date: 1 });
 }
 
 export async function seedDefaultAccounts() {

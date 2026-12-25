@@ -482,6 +482,8 @@ def get_curated_fallback_question(role: str, round_type: str, topic: str, order:
         "difficulty": difficulty,
         "expected_concepts": [f"Core mechanics of {topic}"] + aspect_concepts,
         "evaluation_rubric": f"Assess candidate's practical depth in {topic} and ability to explain solutions clearly.",
+        "reference_answer": f"A strong {difficulty}-level response on {topic} covers {', '.join(aspect_concepts[:3])}, explains trade-offs under load, and describes concrete failure-handling strategies.",
+        "source": "offline_fallback",
         "order": order
     }
 
@@ -494,6 +496,7 @@ class FlexibleGeneratedQuestion(BaseModel):
     question_text: str = Field(..., validation_alias=AliasChoices("question_text", "question", "prompt", "text"))
     expected_concepts: Optional[List[str]] = Field(default_factory=lambda: ["Core Architecture"], validation_alias=AliasChoices("expected_concepts", "concepts", "key_points"))
     evaluation_rubric: Optional[str] = Field(default="Assess technical depth.", validation_alias=AliasChoices("evaluation_rubric", "rubric", "evaluation_criteria"))
+    reference_answer: Optional[str] = Field(default="", validation_alias=AliasChoices("reference_answer", "model_answer", "sample_answer"))
 
 
 class BatchQuestionsOutput(BaseModel):
@@ -546,7 +549,8 @@ Return a JSON object conforming strictly to:
       "topic": "<one of the selected topics>",
       "question_text": "<clear, short, 1-2 sentence question in simple English>",
       "expected_concepts": ["<concept 1>", "<concept 2>", "<concept 3>"],
-      "evaluation_rubric": "<evaluation criteria>"
+      "evaluation_rubric": "<question-specific evaluation criteria>",
+      "reference_answer": "<concise, technically accurate reference answer for evaluator calibration>"
     }}
   ]
 }}"""
@@ -564,17 +568,25 @@ Return a JSON object conforming strictly to:
             seen_texts = set()
             for idx, q_item in enumerate(batch_res.questions[:total_questions], start=1):
                 clean_txt = q_item.question_text.strip()
-                if clean_txt not in seen_texts:
-                    seen_texts.add(clean_txt)
-                    assigned_topic = q_item.topic or topics[(idx - 1) % len(topics)]
-                    questions.append({
-                        "question_text": clean_txt,
-                        "topic": assigned_topic,
-                        "difficulty": difficulty,
-                        "expected_concepts": q_item.expected_concepts or ["Core Engineering Principles"],
-                        "evaluation_rubric": q_item.evaluation_rubric or "Standard evaluation rubric.",
-                        "order": idx
-                    })
+                if len(clean_txt) < 10 or clean_txt.lower() in seen_texts:
+                    continue
+                seen_texts.add(clean_txt.lower())
+                assigned_topic = q_item.topic or topics[(idx - 1) % len(topics)]
+                concepts = [c.strip() for c in (q_item.expected_concepts or []) if c and c.strip()]
+                if not concepts:
+                    concepts = [f"Core principles of {assigned_topic}"]
+                rubric = (q_item.evaluation_rubric or "").strip() or f"Evaluate accuracy, clarity, and depth on {assigned_topic}."
+                ref_ans = (q_item.reference_answer or "").strip() or f"A strong response on {assigned_topic} covers: {', '.join(concepts[:3])}."
+                questions.append({
+                    "question_text": clean_txt,
+                    "topic": assigned_topic,
+                    "difficulty": difficulty,
+                    "expected_concepts": concepts,
+                    "evaluation_rubric": rubric,
+                    "reference_answer": ref_ans,
+                    "source": "ai_service",
+                    "order": idx
+                })
     except Exception as exc:
         logger.warning(f"Batch Groq question generation failed: {exc}. Engaging diverse multi-variant engine.")
 

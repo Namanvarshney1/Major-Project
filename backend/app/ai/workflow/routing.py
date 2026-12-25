@@ -6,16 +6,22 @@ from typing import Literal
 from app.ai.workflow.state import InterviewState
 
 
-def route_interview_action(state: InterviewState) -> Literal["load_relevant_context", "evaluate_answer", "__end__"]:
-    """Routes based on whether this step is question generation or answer evaluation."""
+def route_interview_action(
+    state: InterviewState,
+) -> Literal["load_relevant_context", "generate_batch_questions", "evaluate_answer", "whole_debrief", "__end__"]:
+    """Routes based on whether this step is single/batch question generation, answer evaluation, or whole debrief."""
     if not state.get("is_valid", False):
         return "__end__"
-    
+
     action = state.get("action_type", "generate_question")
     if action == "generate_question":
         return "load_relevant_context"
-    elif action == "evaluate_answer":
+    if action == "generate_batch":
+        return "generate_batch_questions"
+    if action == "evaluate_answer":
         return "evaluate_answer"
+    if action == "whole_debrief":
+        return "whole_debrief"
     return "__end__"
 
 

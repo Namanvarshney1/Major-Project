@@ -196,6 +196,12 @@ describe('Phase E: Account Deletion, Authorization, Security, CORS & Error Handl
   });
 
   it('deletes user and ALL associated records across collections while keeping User B intact', async () => {
+    // Seed achievements & practice_activity records for User A to verify cascade deletion
+    await getCollection('achievements').insertOne({ user_id: userAId, type: 'total_xp', value: 100 });
+    await getCollection('achievements').insertOne({ user_id: userAId, achievement_key: 'test_badge_1', title: 'Test' });
+    await getCollection('practice_activity').insertOne({ user_id: userAId, date: '2026-12-24', questions_completed: 1 });
+    await getCollection('practice_activity').insertOne({ user_id: userAId, date: '2026-12-25', questions_completed: 1 });
+
     // Verify User A has multiple records before deletion
     assert.strictEqual(await getCollection('interviews').countDocuments({ user_id: userAId }), 2);
     assert.strictEqual(await getCollection('questions').countDocuments({ user_id: userAId }), 4);

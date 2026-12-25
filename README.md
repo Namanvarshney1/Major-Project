@@ -130,36 +130,49 @@ pip install -r requirements.txt
 
 ### 2. Configure Environment
 
-Copy `.env.example` to `backend/.env`:
-```powershell
-cp ..\.env.example .env
-```
-*(PrepPulse runs out of the box with zero required external paid credentials; MongoMock and calibrated offline evaluation engines engage automatically if MongoDB or Groq keys are absent).*
+Copy `.env.example` to `.env` in the repository root and configure the required variables (never commit real secrets):
+
+- `ENVIRONMENT` (`development` | `production`)
+- `MONGODB_URI`, `MONGODB_DATABASE`, `ALLOW_MOCK_DB`
+- `JWT_SECRET_KEY`
+- `GROQ_API_KEY`, `GROQ_MODEL`
+- `INTERNAL_SERVICE_SECRET`
+- `PYTHON_AI_SERVICE_URL` (default `http://127.0.0.1:8001`)
+- `FRONTEND_ORIGINS` (default `http://localhost:5173,http://127.0.0.1:5173`)
 
 ### 3. Launch Python AI Microservice (Port 8001)
 
 ```powershell
 cd backend
-python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
 ```
 Interactive AI Service Docs: **http://127.0.0.1:8001/docs**
 
 ### 4. Launch Node.js Primary Backend (Port 8000)
 
 ```powershell
-cd ..\backend-node
+cd backend-node
 npm install
 npm start
 ```
 
-### 5. Launch Frontend
+### 5. Launch Frontend (Port 5173)
 
 ```powershell
-cd ..\frontend
+cd frontend
 npm install
 npm run dev
 ```
 Web Application: **http://localhost:5173** (proxies `/api` to `http://127.0.0.1:8000`).
+
+### 6. Docker Compose (Optional Full-Stack Container Run)
+
+```powershell
+docker compose up --build
+```
+- Frontend (Nginx SPA + `/api` proxy): **http://localhost:5173**
+- Node.js Backend: **http://localhost:8000**
+- Python AI Service: **http://localhost:8001**
 
 ---
 

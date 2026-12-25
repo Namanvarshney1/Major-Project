@@ -17,29 +17,35 @@ router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const query = { user_id: userId };
   if (status) query.status = status;
 
-  const total = await interviewsColl.countDocuments(query);
   const rawItems = await interviewsColl
     .find(query)
     .sort({ created_at: -1 })
-    .skip(skip)
-    .limit(limit)
     .toArray();
 
   let filtered = rawItems.map(item => ({
     ...item,
     id: item._id.toString(),
+    round_type: item.round_type || item.interview_type || 'technical',
+    evaluation_status: item.evaluation_status || (item.report ? 'completed' : 'not_started'),
+    answered_count: item.report?.answered_questions ?? null,
+    skipped_count: item.report?.skipped_questions ?? (Array.isArray(item.skipped_question_ids) ? item.skipped_question_ids.length : 0),
+    duration_seconds: item.duration_seconds ?? item.report?.duration_seconds ?? null,
   }));
 
   if (difficulty) {
-    filtered = filtered.filter(i => i.difficulty === difficulty);
+    filtered = filtered.filter(i => (i.difficulty || '').toLowerCase() === String(difficulty).toLowerCase());
   }
   if (role) {
-    filtered = filtered.filter(i => (i.job_role || '').toLowerCase().includes(role.toLowerCase()));
+    const searchRole = String(role).toLowerCase();
+    filtered = filtered.filter(i => (i.job_role || '').toLowerCase().includes(searchRole));
   }
+
+  const total = filtered.length;
+  const paged = filtered.slice(skip, skip + limit);
 
   res.json({
     total,
-    items: filtered,
+    items: paged,
     limit,
     skip,
   });

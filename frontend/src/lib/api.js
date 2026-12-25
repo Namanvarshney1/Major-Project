@@ -81,23 +81,27 @@ class ApiClient {
     };
     // Interview Endpoints
     interviews = {
-        create: (data) => this.request('/interviews/', {
+        create: (data, idempotencyKey = null) => this.request('/interviews/', {
             method: 'POST',
-            body: JSON.stringify(data),
+            headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+            body: JSON.stringify(idempotencyKey ? { ...data, idempotency_key: idempotencyKey } : data),
         }),
         getActive: () => this.request('/interviews/active'),
         getById: (id) => this.request(`/interviews/${id}`),
-        skip: (id) => this.request(`/interviews/${id}/skip`, {
+        skip: (id, questionId = null) => this.request(`/interviews/${id}/skip`, {
             method: 'POST',
+            body: JSON.stringify(questionId ? { question_id: questionId } : {}),
         }),
-        end: (id) => this.request(`/interviews/${id}/end`, {
+        end: (id, reason = 'manual') => this.request(`/interviews/${id}/end`, {
             method: 'POST',
+            body: JSON.stringify({ reason }),
         }),
-        saveAnswer: (interviewId, questionId, answerText, timeSpentSeconds = 0) => this.request(`/interviews/${interviewId}/questions/${questionId}/save`, {
+        saveAnswer: (interviewId, questionId, answerText, timeSpentSeconds = 0, updateIndex = true) => this.request(`/interviews/${interviewId}/questions/${questionId}/save`, {
             method: 'POST',
             body: JSON.stringify({
                 answer_text: answerText,
                 time_spent_seconds: timeSpentSeconds,
+                update_index: updateIndex,
             }),
         }),
         submitAnswer: (interviewId, questionId, answerText, timeSpentSeconds = 0) => this.request(`/interviews/${interviewId}/questions/${questionId}/answer`, {
@@ -132,6 +136,7 @@ class ApiClient {
     // Gamification Endpoints
     gamification = {
         getAchievements: () => this.request('/gamification/achievements'),
+        getStreak: () => this.request('/gamification/streak'),
     };
     // History Endpoints
     history = {

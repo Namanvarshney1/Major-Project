@@ -1,124 +1,82 @@
 """
 LangGraph Workflow Nodes
-Implements the 10 discrete workflow nodes for question generation and answer evaluation.
+Implements the discrete workflow nodes for question generation, answer evaluation,
+and whole-interview debrief using centralized AI services without fabricated data.
 """
 from typing import Dict, Any, List
-from datetime import datetime, timezone
 
 from app.core.logging import logger
 from app.ai.workflow.state import InterviewState
-from app.ai.llm import llm_client
-from app.ai.prompts.generation import QUESTION_GEN_SYSTEM_PROMPT, QUESTION_GEN_USER_PROMPT
-from app.ai.prompts.evaluation import ANSWER_EVAL_SYSTEM_PROMPT, ANSWER_EVAL_USER_PROMPT
-from app.ai.output_schemas import QuestionGenOutput, AnswerEvalOutput
-
-
-# Fallback curated questions for realistic zero-downtime offline testing
-FALLBACK_QUESTIONS = [
-    {
-        "topic": "Concurrency & I/O Subsystems",
-        "question_text": "Explain the difference between synchronous and asynchronous programming.",
-        "difficulty": "senior",
-        "expected_concepts": ["Synchronous blocking", "Non-blocking I/O", "Thread overhead", "Event loop"],
-        "evaluation_rubric": "Look for a clear understanding of blocking vs non-blocking I/O and thread resource usage."
-    },
-    {
-        "topic": "JVM Internals & Garbage Collection",
-        "question_text": "Compare G1 and ZGC garbage collectors in Java.",
-        "difficulty": "senior",
-        "expected_concepts": ["Generational G1 regions", "Pause times", "Colored pointers / load barriers in ZGC", "Throughput trade-offs"],
-        "evaluation_rubric": "Candidate must explain pause time targets and throughput trade-offs between G1 and ZGC."
-    },
-    {
-        "topic": "Distributed Systems & Transactions",
-        "question_text": "How does the Saga pattern manage transactions across microservices?",
-        "difficulty": "senior",
-        "expected_concepts": ["Compensating transactions", "Eventual consistency", "Orchestration vs choreography"],
-        "evaluation_rubric": "Candidate should explain compensating transactions and eventual consistency across services."
-    },
-    {
-        "topic": "Event-Driven Architecture",
-        "question_text": "How does Kafka achieve high write performance and consumer parallelism?",
-        "difficulty": "senior",
-        "expected_concepts": ["Sequential disk append", "Partitioning", "Consumer groups", "Zero-copy"],
-        "evaluation_rubric": "Look for understanding of sequential append logs and partition-based consumer distribution."
-    },
-    {
-        "topic": "Database Indexing & Query Tuning",
-        "question_text": "What is the main difference between B+ Trees and LSM Trees for database indexing?",
-        "difficulty": "senior",
-        "expected_concepts": ["B+ Tree in-place updates", "LSM append-only MemTable", "Write vs read amplification"],
-        "evaluation_rubric": "Look for understanding of write-heavy LSM design versus read-optimized B+ Trees."
-    }
-]
+from app.ai.question_generator import generate_questions_for_interview
+from app.services.groq_evaluation_service import groq_evaluation_service
 
 
 async def validate_interview(state: InterviewState) -> Dict[str, Any]:
-    """Node 1: Validates session state and parameters."""
+    """Node 1: Validates session state and action parameters."""
+    action_type = state.get("action_type", "generate_question")
     interview_id = state.get("interview_id")
     user_id = state.get("user_id")
-    action_type = state.get("action_type", "generate_question")
-    
+
+    if action_type in ("generate_batch", "whole_debrief"):
+        if action_type == "whole_debrief" and not state.get("transcript_questions"):
+            return {"is_valid": False, "error": "Missing transcript_questions for whole_debrief"}
+        return {"is_valid": True, "action_type": action_type}
+
     if not interview_id or not user_id:
         return {"is_valid": False, "error": "Missing interview_id or user_id"}
-    
+
     return {"is_valid": True, "action_type": action_type}
 
 
 async def load_relevant_context(state: InterviewState) -> Dict[str, Any]:
     """Node 2: Determines topic and context without loading excess history."""
-    selected_topics = state.get("selected_topics", ["System Architecture"])
+    selected_topics = state.get("selected_topics") or ["System Architecture"]
     current_idx = state.get("current_question_index", 0)
-    
-    # Pick topic cycling deterministically through selected topics
     topic = selected_topics[current_idx % len(selected_topics)]
     return {"current_topic": topic}
 
 
 async def generate_question(state: InterviewState) -> Dict[str, Any]:
-    """Node 3: Generates next interview question using Groq Llama with structured output."""
+    """Node 3: Generates next interview question via centralized question generator."""
     topic = state.get("current_topic", "System Architecture")
-    job_role = state.get("job_role", "Senior Backend Engineer")
+    job_role = state.get("job_role", "Software Engineer")
     difficulty = state.get("difficulty", "senior")
     interview_type = state.get("interview_type", "technical")
     q_index = state.get("current_question_index", 0)
+
+    questions = await generate_questions_for_interview(
+        job_role=job_role,
+        round_type=interview_type,
+        difficulty=difficulty,
+        selected_topics=[topic],
+        total_questions=1,
+    )
+    if not questions:
+        return {"error": "Question generation returned no questions"}
+
+    q = dict(questions[0])
+    q["order"] = q_index + 1
+    return {"current_question": q}
+
+
+async def generate_batch_questions(state: InterviewState) -> Dict[str, Any]:
+    """Node 3b: Generates a complete batch of interview questions via centralized generator."""
+    job_role = state.get("job_role", "Software Engineer")
+    interview_type = state.get("interview_type", "technical")
+    difficulty = state.get("difficulty", "senior")
+    selected_topics = state.get("selected_topics") or []
     total_q = state.get("total_questions", 5)
 
-    fallback_sample = FALLBACK_QUESTIONS[q_index % len(FALLBACK_QUESTIONS)]
-    fallback_data = QuestionGenOutput(
-        question_text=fallback_sample["question_text"],
-        topic=fallback_sample["topic"],
-        difficulty=difficulty,
-        expected_concepts=fallback_sample["expected_concepts"],
-        evaluation_rubric=fallback_sample["evaluation_rubric"]
-    )
-
-    user_prompt = QUESTION_GEN_USER_PROMPT.format(
+    questions = await generate_questions_for_interview(
         job_role=job_role,
+        round_type=interview_type,
         difficulty=difficulty,
-        interview_type=interview_type,
-        topic=topic,
-        question_order=q_index + 1,
+        selected_topics=selected_topics,
         total_questions=total_q,
-        experience_years=4
     )
-
-    output = await llm_client.generate_structured(
-        system_prompt=QUESTION_GEN_SYSTEM_PROMPT,
-        user_prompt=user_prompt,
-        schema=QuestionGenOutput,
-        fallback_data=fallback_data
-    )
-
     return {
-        "current_question": {
-            "question_text": output.question_text,
-            "topic": output.topic,
-            "difficulty": output.difficulty,
-            "expected_concepts": output.expected_concepts,
-            "evaluation_rubric": output.evaluation_rubric,
-            "order": q_index + 1
-        }
+        "generated_questions": questions,
+        "next_action": "wait_for_answer",
     }
 
 
@@ -131,86 +89,48 @@ async def validate_question(state: InterviewState) -> Dict[str, Any]:
 
 
 async def evaluate_answer(state: InterviewState) -> Dict[str, Any]:
-    """Node 5: Evaluates submitted candidate answer with LLM."""
-    question = state.get("current_question", {})
-    candidate_answer = state.get("candidate_answer", "").strip()
-    job_role = state.get("job_role", "Senior Backend Engineer")
+    """Node 5: Evaluates submitted candidate answer via centralized GroqEvaluationService."""
+    question = state.get("current_question") or {}
+    candidate_answer = state.get("candidate_answer") or ""
+    job_role = state.get("job_role", "Software Engineer")
     difficulty = state.get("difficulty", "senior")
-    topic = question.get("topic", "System Architecture")
-    question_text = question.get("question_text", "")
-    expected_concepts = question.get("expected_concepts", [])
+    round_type = state.get("interview_type", "technical")
 
-    # High quality fallback evaluation tailored to the question
-    word_count = len(candidate_answer.split())
-    accuracy = min(96.0, max(65.0, 75.0 + min(word_count // 10, 18)))
-    relevance = 92.0 if word_count > 30 else 70.0
-    completeness = min(92.0, max(60.0, 70.0 + min(word_count // 12, 16)))
-    clarity = 86.0 if word_count > 40 else 72.0
-    overall = round(accuracy * 0.4 + relevance * 0.25 + completeness * 0.2 + clarity * 0.15, 1)
-
-    fallback_eval = AnswerEvalOutput(
-        technical_accuracy=accuracy,
-        relevance=relevance,
-        completeness=completeness,
-        clarity=clarity,
-        overall_score=overall,
-        strengths=[
-            "Demonstrated clear distinction between core architectural primitives.",
-            "Anchored the response using practical scale and real-world system behavior.",
-            "Strong communication of operational implications."
-        ],
-        missing_concepts=[
-            "Debugging and telemetry friction across distributed threads/event loops.",
-            "Explicit backpressure and flow control protocols under sustained bursts."
-        ],
-        feedback="Your explanation is technically sound and authoritative. To elevate this from strong to staff-level, always conclude with the operational trade-off: asynchronous architectures boost throughput but increase cognitive load and telemetry propagation complexity.",
-        model_answer="""Synchronous execution associates each task with a dedicated kernel thread, preserving linear mental models at the expense of ~1MB thread stack memory overhead. Asynchronous execution decouples task dispatch from execution threads using non-blocking event loops and I/O multiplexing (epoll), serving hundreds of thousands of concurrent connections. In modern Java (JDK 21+), Virtual Threads bridge this gap by running synchronous code on lightweight unmounted virtual threads."""
-    )
-
-    user_prompt = ANSWER_EVAL_USER_PROMPT.format(
+    eval_result = await groq_evaluation_service.evaluate_answer(
+        question=question,
+        answer_text=candidate_answer,
         job_role=job_role,
+        round_type=round_type,
         difficulty=difficulty,
-        topic=topic,
-        question_text=question_text,
-        expected_concepts=", ".join(expected_concepts),
-        candidate_answer=candidate_answer
     )
-
-    eval_result = await llm_client.generate_structured(
-        system_prompt=ANSWER_EVAL_SYSTEM_PROMPT,
-        user_prompt=user_prompt,
-        schema=AnswerEvalOutput,
-        fallback_data=fallback_eval
-    )
-
     return {
-        "current_evaluation": eval_result.model_dump()
+        "current_evaluation": eval_result,
+        "evaluation_source": eval_result.get("evaluation_source", "offline_fallback"),
+        "is_fallback": bool(eval_result.get("is_fallback", False)),
     }
 
 
 async def validate_evaluation(state: InterviewState) -> Dict[str, Any]:
-    """Node 6: Validates evaluation score ranges and integrity."""
+    """Node 6: Validates evaluation score ranges and integrity without fabricating missing values."""
     eval_data = state.get("current_evaluation")
     if not eval_data:
-        return {"error": "Evaluation validation failed"}
-    
-    # Ensure scores bounded in 0-100
+        return {"error": "Evaluation validation failed: no evaluation returned"}
+
+    validated = dict(eval_data)
     for key in ["technical_accuracy", "relevance", "completeness", "clarity", "overall_score"]:
-        eval_data[key] = max(0.0, min(100.0, float(eval_data.get(key, 75.0))))
-    
-    return {"current_evaluation": eval_data}
+        if key in validated and validated[key] is not None:
+            validated[key] = max(0.0, min(100.0, round(float(validated[key]), 1)))
+        else:
+            validated[key] = 0.0
+
+    return {"current_evaluation": validated}
 
 
 async def persist_evaluation(state: InterviewState) -> Dict[str, Any]:
-    """Node 7: Prepares evaluation record and awards XP."""
-    eval_data = state.get("current_evaluation", {})
-    score = eval_data.get("overall_score", 75.0)
-    
-    # Calculate XP based on overall performance
-    xp_awarded = int(score * 1.5)
+    """Node 7: Records persistence status honestly (persistence is owned by backend DB layer)."""
     return {
-        "xp_awarded": xp_awarded,
-        "is_persisted": True
+        "xp_awarded": 0,
+        "is_persisted": False,
     }
 
 
@@ -218,38 +138,78 @@ async def select_next_action(state: InterviewState) -> Dict[str, Any]:
     """Node 8: Evaluates if more questions remain in the interview session."""
     current_idx = state.get("current_question_index", 0)
     total_q = state.get("total_questions", 5)
-    
+
     if current_idx + 1 >= total_q:
         return {"next_action": "finalize"}
     return {"next_action": "generate_next"}
 
 
 async def generate_final_report(state: InterviewState) -> Dict[str, Any]:
-    """Node 9: Synthesizes final performance metrics, topic deltas, and actionable recommendations."""
-    eval_data = state.get("current_evaluation", {})
-    job_role = state.get("job_role", "Senior Backend Engineer")
-    score = eval_data.get("overall_score", 84.0)
+    """Node 9: Synthesizes final report strictly from actual evaluation data (no fabricated scores)."""
+    eval_history: List[Dict[str, Any]] = list(state.get("evaluation_history") or [])
+    current_eval = state.get("current_evaluation")
+    if current_eval and not eval_history:
+        eval_history = [current_eval]
+
+    total_q = state.get("total_questions") or len(eval_history) or 1
+    scores = [float(e.get("overall_score", 0.0)) for e in eval_history]
+    # Unanswered/missing questions contribute 0 to the arithmetic mean
+    overall_score = round(sum(scores) / max(1, total_q), 1)
+
+    topic_scores: Dict[str, List[float]] = {}
+    current_q = state.get("current_question") or {}
+    for e in eval_history:
+        topic = e.get("topic") or current_q.get("topic") or "General"
+        topic_scores.setdefault(topic, []).append(float(e.get("overall_score", 0.0)))
+
+    sorted_topics = sorted(
+        ((t, sum(vals) / len(vals)) for t, vals in topic_scores.items()),
+        key=lambda x: x[1],
+        reverse=True,
+    )
+    strongest_topics = [t for t, avg in sorted_topics if avg >= 60.0][:2]
+    weakest_topics = [t for t, avg in reversed(sorted_topics) if avg < 75.0][:2]
+
+    recommendations: List[str] = []
+    for e in eval_history:
+        sugg = (e.get("improvement_suggestion") or "").strip()
+        if sugg and sugg not in recommendations:
+            recommendations.append(sugg)
 
     report = {
-        "overall_score": score,
-        "strongest_topics": ["JVM Internals & Systems", "Concurrency & I/O"],
-        "weakest_topics": ["Distributed Transactions (2PC vs Saga)", "Flow Control & Backpressure"],
-        "recommendations": [
-            "Reinforce event loop debugging and distributed context propagation (OpenTelemetry MDC).",
-            "Practice architectural trade-offs between G1GC regional compaction vs ZGC load barriers.",
-            "Complete a 10-minute focus drill on distributed transaction failure compensation."
-        ],
-        "suggested_next_session": {
-            "topic": "Distributed Systems & Resiliency Patterns",
-            "difficulty": "senior",
-            "estimated_mins": 15
-        }
+        "overall_score": overall_score,
+        "strongest_topics": strongest_topics,
+        "weakest_topics": weakest_topics,
+        "recommendations": recommendations[:5],
+        "evaluation_source": state.get("evaluation_source", "offline_fallback"),
+        "is_fallback": bool(state.get("is_fallback", False)),
     }
     return {"final_report": report}
 
 
+async def whole_debrief(state: InterviewState) -> Dict[str, Any]:
+    """Node 9b: Executes whole-interview debrief via centralized GroqEvaluationService."""
+    interview = state.get("interview_payload") or {}
+    questions = state.get("transcript_questions") or []
+    answers = state.get("transcript_answers") or []
+
+    report = await groq_evaluation_service.evaluate_whole_interview(
+        interview=interview,
+        questions=questions,
+        answers=answers,
+    )
+    return {
+        "final_report": report,
+        "evaluation_source": report.get("evaluation_source", "offline_fallback"),
+        "is_fallback": bool(report.get("is_fallback", False)),
+        "next_action": "finalize",
+    }
+
+
 async def finalize_session(state: InterviewState) -> Dict[str, Any]:
-    """Node 10: Closes interview session and unlocks milestone achievements."""
-    report = state.get("final_report", {})
-    logger.info(f"Finalized interview session {state.get('interview_id')} with score {report.get('overall_score')}")
+    """Node 10: Marks workflow session completion."""
+    report = state.get("final_report") or {}
+    logger.info(
+        f"Finalized workflow session {state.get('interview_id')} with score {report.get('overall_score')}"
+    )
     return {"session_completed": True}

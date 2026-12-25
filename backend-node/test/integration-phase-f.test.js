@@ -300,7 +300,10 @@ describe('Phase F: End-to-End Platform & AI Service Integration', () => {
     assert.strictEqual(completeRes.status, 200);
     const reportData = await completeRes.json();
     assert.strictEqual(reportData.status, 'completed');
-    assert.strictEqual(reportData.overall_score, 90);
+    // Canonical individual evaluation (90.75) + 1 unanswered (0) => arithmetic mean is 45.4
+    assert.strictEqual(reportData.overall_score, 45.4);
+    assert.strictEqual(reportData.answered_questions, 1);
+    assert.strictEqual(reportData.unanswered_questions, 1);
 
     // 7. Log out and verify protected pages require authentication
     const logoutRes = await fetch(`${baseUrl}/api/v1/auth/logout`, {
